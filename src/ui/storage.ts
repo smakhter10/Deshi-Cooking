@@ -80,6 +80,7 @@ function number(value: unknown): number {
 export function loadSettings(): Settings {
   const data = read("deshi-tong.settings");
   return {
+    language: data.language === "bn" ? "bn" : "en",
     volume: typeof data.volume === "number" ? Math.min(100, number(data.volume)) : 55,
     relaxed: data.relaxed === true,
     quality: data.quality === "low" ? "low" : "high",

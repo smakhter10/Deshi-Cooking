@@ -1,4 +1,13 @@
+@font-face {
+  font-family: "Noto Sans Bengali";
+  src: url("/assets/fonts/noto-sans-bengali.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  unicode-range: U+0980-09FE, U+0964-0965, U+200C-200D, U+25CC;
+}
 :root {
+  --bangla-font: "Noto Sans Bengali", "Nirmala UI", "Vrinda";
   --guest-shirt-1: #4e8187;
   --guest-shirt-2: #c79247;
   --guest-shirt-3: #a45b5a;
@@ -22,6 +31,13 @@
   background: var(--forest);
   font-synthesis: none;
 }
+:root[lang="bn"] {
+  --heading: var(--bangla-font), Georgia, serif;
+  font-family: var(--bangla-font), "Segoe UI", system-ui, sans-serif;
+}
+:root[lang="bn"] h1 { letter-spacing: normal; line-height: 1; }
+:root[lang="bn"] h1 em { font-style: normal; }
+:root[lang="bn"] :is(.station-progress strong, .setting output) { font-family: inherit; }
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 h1, h2, h3, p { margin: 0; }
@@ -55,7 +71,7 @@ button:disabled { cursor: default; opacity: .54; }
 }
 .bangla {
   color: var(--gold); margin-bottom: 12px;
-  font: 600 clamp(19px, 2.1vw, 29px)/1.25 "Nirmala UI", "Noto Sans Bengali", sans-serif;
+  font: 600 clamp(19px, 2.1vw, 29px)/1.25 var(--bangla-font), sans-serif;
 }
 h1 { font: 700 clamp(68px, 8.65vw, 145px)/.86 var(--heading); letter-spacing: -.075em; }
 h1 em { color: var(--gold); font-weight: 400; padding-inline-end: .14em; }
@@ -215,6 +231,7 @@ kbd {
 .dialog details { border-top: 1px solid var(--paper-line); padding-block: 9px; font-size: 13px; }
 .dialog summary { cursor: pointer; font-weight: 700; }
 .dialog details p { padding-top: 4px; }
+.dialog > .setting { margin-bottom: 12px; }
 .setting-group { border: 0; padding: 0; margin: 0 0 15px; min-inline-size: 0; }
 .setting-group legend {
   width: 100%; background: #dec59966; border-radius: 4px; color: var(--ink);

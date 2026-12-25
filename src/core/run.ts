@@ -6,6 +6,7 @@ import {
   stepPlayerLoadContainer, stepPlayerPickUp, stepPlayerPlaceItem,
   type ItemCatalog, type SurfaceCatalog,
 } from "./items";
+import { formatMessage, type MessageFormatter } from "./message";
 import { stepPlayerMovement } from "./movement";
 import { neighbors, routeMap, tileKey } from "./navigation";
 import { moveObject } from "./placement";
@@ -36,6 +37,7 @@ export interface RunConfig {
   items: ItemCatalog;
   supplies: Readonly<Record<string, IngredientType>>;
   startingItems(): ItemState[];
+  message?: MessageFormatter;
 }
 
 export interface RunEvent {
@@ -301,40 +303,43 @@ export function dishwareNeedsWash(state: RunState, item: ContainerItemState): bo
 }
 
 export function pickupHint(state: RunState, player: PlayerState, config: RunConfig): string | null {
+  const t = config.message ?? formatMessage;
   const target = findInteractionTarget(state.grid, player, STATIONS);
   const held = getCarriedItem(state, player);
   if (target?.objectType === "ingredient_bin") {
     const ingredient = config.supplies[target.objectId];
     if (!ingredient) return null;
-    if (held?.kind === "ingredient" && held.type === ingredient) return "Return " + getItemLabel(held, config.items);
+    if (held?.kind === "ingredient" && held.type === ingredient) return t("Return {item}", { item: t(getItemLabel(held, config.items)) });
     if (held) return null;
-    const name = config.items.ingredients[ingredient].label;
+    const item = t(config.items.ingredients[ingredient].label);
     return availableSupply(state, config, target.objectId)
-      ? "Pick up " + name : name + " unlocks day " + supplyDay(config, ingredient);
+      ? t("Pick up {item}", { item }) : t("{item} unlocks day {day}", { item, day: supplyDay(config, ingredient) });
   }
   if (!held) {
     if (target?.objectType === "wash_station") {
       const dishware = dishwareAtSink(state, target.objectId);
-      if (dishware && dishwareNeedsWash(state, dishware)) return "Hold to wash";
+      if (dishware && dishwareNeedsWash(state, dishware)) return t("Hold to wash");
     }
     const candidate = findPickUpCandidate(state, player, config.surfaces);
     if (!candidate) return null;
-    const label = getItemLabel(candidate, config.items);
-    return "Pick up " + (candidate.kind === "container" && candidate.dirty ? "dirty " + label.toLowerCase() : label);
+    const label = t(getItemLabel(candidate, config.items));
+    const item = candidate.kind === "container" && candidate.dirty ? t("dirty {item}", { item: label.toLowerCase() }) : label;
+    return t("Pick up {item}", { item });
   }
   if (held.kind === "ingredient" && findContainerInsertion(state, player, config.items, config.surfaces)) {
-    return "Add " + getItemLabel(held, config.items);
+    return t("Add {item}", { item: t(getItemLabel(held, config.items)) });
   }
   const destination = findPlacementDestination(state, player, config.surfaces);
   if (destination?.type !== "object") return null;
   if (target?.objectType === "cup_holder") {
-    return isTeaGlass(held) ? dishwareNeedsWash(state, held) ? "Wash glass first" : "Return tea glass to holder" : null;
+    return isTeaGlass(held) ? t(dishwareNeedsWash(state, held) ? "Wash glass first" : "Return tea glass to holder") : null;
   }
   if (target?.objectType === "wash_station") return null;
-  return "Place on counter";
+  return t("Place on counter");
 }
 
 function handlePickup(state: RunState, player: PlayerState, config: RunConfig, events: GameEvent[], notices: RunEvent[]): void {
+  const t = config.message ?? formatMessage;
   const held = getCarriedItem(state, player);
   const target = findInteractionTarget(state.grid, player, STATIONS);
   if (target?.objectType === "ingredient_bin") {
@@ -348,7 +353,7 @@ function handlePickup(state: RunState, player: PlayerState, config: RunConfig, e
       player.heldItemId = null;
       state.items.splice(state.items.indexOf(held), 1);
     } else if (!held) {
-      notices.push({ type: "notice", text: pickupHint(state, player, config) ?? "This bin is closed." });
+      notices.push({ type: "notice", text: pickupHint(state, player, config) ?? t("This bin is closed.") });
     }
     return;
   }
@@ -364,11 +369,11 @@ function handlePickup(state: RunState, player: PlayerState, config: RunConfig, e
     if (target?.objectType === "wash_station") return;
     const destination = findPlacementDestination(state, player, config.surfaces);
     if (target?.objectType === "cup_holder" && (!isTeaGlass(held) || dishwareNeedsWash(state, held))) {
-      notices.push({ type: "notice", text: isTeaGlass(held) ? "Only clean, empty glasses go in the holder." : "The cup holder is for tea glasses." });
+      notices.push({ type: "notice", text: t(isTeaGlass(held) ? "Only clean, empty glasses go in the holder." : "The cup holder is for tea glasses.") });
     } else if (destination?.type === "object") {
       stepPlayerPlaceItem(state, player, config.surfaces, events);
     }
-    else if (destination?.type === "tile") notices.push({ type: "notice", text: "Put items on a counter or use the trash bin." });
+    else if (destination?.type === "tile") notices.push({ type: "notice", text: t("Put items on a counter or use the trash bin.") });
   }
 }
 
@@ -391,34 +396,37 @@ function readyPortion(state: RunState, player: PlayerState, config: RunConfig) {
 }
 
 export function interactionHint(state: RunState, player: PlayerState, config: RunConfig): string | null {
-  if (canCallCustomer(state) && atEntrance(state, player)) return state.practiceTableId ? "Call next pair" : "Call next customer";
+  const t = config.message ?? formatMessage;
+  if (canCallCustomer(state) && atEntrance(state, player)) return t(state.practiceTableId ? "Call next pair" : "Call next customer");
   const faced = findInteractionTarget(state.grid, player, STATIONS);
   const held = getCarriedItem(state, player);
   const portion = readyPortion(state, player, config);
-  if (portion) return "Fill with " + getItemLabel(portion.food, config.items);
+  if (portion) return t("Fill with {item}", { item: t(getItemLabel(portion.food, config.items)) });
   if (faced?.objectType === "table" && held?.kind === "container") {
     const dish = getContainerContents(state, held.id)[0];
     if (dish?.kind === "dish" && state.customers.some(customer => customer.tableId === faced.objectId
-      && customer.status === "ordering" && customer.dish === dish.type)) return "Serve " + getItemLabel(dish, config.items);
+      && customer.status === "ordering" && customer.dish === dish.type)) return t("Serve {item}", { item: t(getItemLabel(dish, config.items)) });
   }
   if (faced?.objectType === "wash_station") {
     if (held?.kind === "container" && getItemsOnObject(state, faced.objectId).length === 0) {
-      return isDishware(held) ? "Put " + getItemLabel(held, config.items).toLowerCase() + " in sink" : "Rinse vessel";
+      return isDishware(held)
+        ? t("Put {item} in sink", { item: t(getItemLabel(held, config.items)).toLowerCase() }) : t("Rinse vessel");
     }
   }
   if (faced?.objectType === "trash_bin" && held) {
-    if (held.kind !== "container") return "Discard " + getItemLabel(held, config.items);
-    if (getContainerContents(state, held.id).length > 0) return "Empty " + getItemLabel(held, config.items).toLowerCase();
+    if (held.kind !== "container") return t("Discard {item}", { item: t(getItemLabel(held, config.items)) });
+    if (getContainerContents(state, held.id).length > 0) return t("Empty {item}", { item: t(getItemLabel(held, config.items)).toLowerCase() });
   }
   const process = findStartableProcess(state, player, config.processes);
-  return process ? "Start " + process.label.toLowerCase() : null;
+  return process ? t("Start {item}", { item: t(process.label).toLowerCase() }) : null;
 }
 
 function serviceInteraction(
   state: RunState, player: PlayerState, config: RunConfig, events: GameEvent[], notices: RunEvent[],
 ): boolean {
+  const t = config.message ?? formatMessage;
   if (canCallCustomer(state) && atEntrance(state, player) && callCustomer(state, config)) {
-    notices.push({ type: "notice", text: "Service bell rung" });
+    notices.push({ type: "notice", text: t("Service bell rung") });
     return true;
   }
   const faced = findInteractionTarget(state.grid, player, STATIONS);
@@ -441,7 +449,7 @@ function serviceInteraction(
         }
       } else {
         rinseVessel(state, held);
-        notices.push({ type: "wash", text: getItemLabel(held, config.items) + " rinsed and ready" });
+        notices.push({ type: "wash", text: t("{item} rinsed and ready", { item: t(getItemLabel(held, config.items)) }) });
       }
     }
     return true;
@@ -454,7 +462,7 @@ function serviceInteraction(
       if (!getContainerContents(state, held.id).length) return false;
       state.items = state.items.filter(item => item.location.type !== "container" || item.location.containerId !== held.id);
     }
-    notices.push({ type: "notice", text: "Scraps discarded" });
+    notices.push({ type: "notice", text: t("Scraps discarded") });
     return true;
   }
   if (faced.objectType === "table" && held?.kind === "container" && state.phase === "service") {
@@ -464,9 +472,9 @@ function serviceInteraction(
     const customer = state.customers.find(other => other.tableId === faced.objectId
       && other.status === "ordering" && other.dish === dish.type);
     if (customer && recipe && serveOrder(state, player, customer, recipe)) {
-      notices.push({ type: "served", text: recipe.name + " served" });
+      notices.push({ type: "served", text: t("{item} served", { item: t(recipe.name) }) });
     } else {
-      notices.push({ type: "notice", text: "Try the customer with the matching order." });
+      notices.push({ type: "notice", text: t("Try the customer with the matching order.") });
     }
     return true;
   }
@@ -496,7 +504,8 @@ function stepWashing(state: RunState, dt: number, config: RunConfig, notices: Ru
   rinseVessel(state, dishware);
   delete dishware.inUse;
   delete state.washing;
-  notices.push({ type: "wash", text: getItemLabel(dishware, config.items) + " clean · pick it up from the sink" });
+  const t = config.message ?? formatMessage;
+  notices.push({ type: "wash", text: t("{item} clean · pick it up from the sink", { item: t(getItemLabel(dishware, config.items)) }) });
 }
 
 function releaseDishware(state: RunState, customer: Customer, consumed: boolean): void {
@@ -508,20 +517,22 @@ function releaseDishware(state: RunState, customer: Customer, consumed: boolean)
 }
 
 function finishCustomer(state: RunState, customer: Customer, config: RunConfig, notices: RunEvent[]): void {
+  const t = config.message ?? formatMessage;
   releaseDishware(state, customer, true);
   const price = config.recipes.find(recipe => recipe.resultDish === customer.dish)?.price ?? 0;
   const amount = price + (state.upgrades.includes("tip_jar") ? 8 : 0);
   if (state.practice) {
-    notices.push({ type: "notice", text: "Practice order complete" });
+    notices.push({ type: "notice", text: t("Practice order complete") });
     return;
   }
   state.money += amount;
   state.revenue += amount;
   state.served++;
-  notices.push({ type: "paid", text: "+" + amount + " ৳ · Order paid" });
+  notices.push({ type: "paid", text: t("+{amount} ৳ · Order paid", { amount }) });
 }
 
 function stepService(state: RunState, dt: number, config: RunConfig, notices: RunEvent[]): void {
+  const t = config.message ?? formatMessage;
   state.elapsed += dt;
   const entrance = entranceOf(state.grid);
   const arrived = state.arrived;
@@ -539,7 +550,7 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
     arrival = state.schedule[state.arrived];
   }
   if (state.arrived > arrived) {
-    notices.push({ type: "arrive", text: state.arrived - arrived === 1 ? "A customer has arrived" : "Customers have arrived together" });
+    notices.push({ type: "arrive", text: t(state.arrived - arrived === 1 ? "A customer has arrived" : "Customers have arrived together") });
   }
   const waiting = state.customers.filter(customer => customer.status === "waiting");
   if (waiting.length > 0) {
@@ -607,7 +618,7 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
       sendToExit(state.grid, member, entrance);
     }
     state.misses = Math.min(3, state.misses + missed);
-    notices.push({ type: "missed", text: (party.length > 1 ? "A pair left · " : "A customer left · ") + state.misses + " of 3 missed" });
+    notices.push({ type: "missed", text: t(party.length > 1 ? "A pair left · {misses} of 3 missed" : "A customer left · {misses} of 3 missed", { misses: state.misses }) });
     if (state.misses >= 3) {
       state.phase = "game_over";
       return;
@@ -628,7 +639,7 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
     if (state.day % 3 === 0) {
       state.modifierOffers = sample(state, MODIFIERS.filter(card => !state.modifiers.includes(card.id)).map(card => card.id), 2);
     }
-    notices.push({ type: "phase", text: "Service complete" });
+    notices.push({ type: "phase", text: t("Service complete") });
   }
 }
 
@@ -663,7 +674,7 @@ export function updateRun(
     if (input.pickUp) handlePickup(state, player, config, events, notices);
     if (input.interact && !serviceInteraction(state, player, config, events, notices)) {
       const result = stepApplianceInteract(state, player, cooking, events);
-      if (!result.ok && result.code === "no_process") notices.push({ type: "notice", text: "Load the listed ingredients into the vessel first." });
+      if (!result.ok && result.code === "no_process") notices.push({ type: "notice", text: (config.message ?? formatMessage)("Load the listed ingredients into the vessel first.") });
     }
     if (input.pickUpHeld && !player.heldItemId) {
       const target = getObjectAt(state.grid, facedTile(state.grid, player));

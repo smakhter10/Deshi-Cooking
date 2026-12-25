@@ -3,8 +3,10 @@ import { isCustomerSeated } from "../core/service";
 import type { ItemContentType } from "../core/types";
 import { foodArt, portraitArt } from "../data/art";
 import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
+import { createTranslator, displayNumber, type Language } from "./language";
 
 export interface Settings {
+  language: Language;
   volume: number;
   relaxed: boolean;
   quality: "high" | "low";
@@ -43,9 +45,19 @@ export interface UiActions {
 }
 
 const CONTROL_KEYS = [
-  ["KeyW", "↑"], ["KeyA", "←"], ["KeyS", "↓"], ["KeyD", "→"],
+  ["KeyW", "↑", "Move up"], ["KeyA", "←", "Move left"], ["KeyS", "↓", "Move down"], ["KeyD", "→", "Move right"],
   ["KeyF", "Pick / Place"], ["KeyE", "Use"],
 ];
+
+const GUIDE_STEPS = [
+  ["Grab ingredients.","Face a pictured bin and press <kbd>F</kbd>. Face the recipe’s vessel and press <kbd>F</kbd> again to add it."],
+  ["Prep.","Use an empty counter to stage ingredients or assemble the batch in the pot. Items stay on work surfaces. Press <kbd>E</kbd> at the trash bin to discard scraps."],
+  ["Cook.","Press <kbd>E</kbd> at the loaded stove. Grab a clean glass from the holder and press <kbd>E</kbd> beside the finished pot to fill it."],
+  ["Serve.","Match the picture above a customer. Hold the dish, face their table and press <kbd>E</kbd>."],
+  ["Wash.","Press <kbd>E</kbd> to put dirty dishware in the sink. Hold <kbd>F</kbd> until the bar is full, then press <kbd>F</kbd> to pick it up. The sink clears burnt pots too."],
+  ["Practice before opening.","Try the current menu with one guest or two at a shared table. Ring the service bell for the next round."],
+  ["Arrange before opening.","Turn on Arrange Stall. Use <kbd>F</kbd> to lift and place furniture. Green means the spot is valid. <kbd>E</kbd> cancels the move."],
+] as const;
 
 function get<T extends HTMLElement = HTMLElement>(root: ParentNode, selector: string): T {
   const node = root.querySelector<T>(selector);
@@ -60,24 +72,26 @@ function content(node: HTMLElement, markup: string): void {
 }
 
 export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Settings, records: Records) {
+  const t = createTranslator(() => settings.language);
+  const number = (value: number) => displayNumber(settings.language, value);
   root.innerHTML = [
-    '<header class="site-head"><button class="quiet" data-screen="settings">Settings</button></header>',
+    '<header class="site-head"><button class="quiet" data-screen="settings" data-copy="Settings"></button></header>',
     '<section class="title-view" aria-labelledby="game-title">',
-    '<div class="title-copy"><p class="bangla" lang="bn">দেশি রান্না</p><h1 id="game-title">Deshi<br><em>Cooking</em></h1>',
-    '<p class="tagline">Brew cha and run a roadside tea stall in rural Bangladesh.</p>',
-    '<div class="title-actions"><button class="primary resume-link" data-screen="game" hidden>Continue run <span aria-hidden="true">→</span></button>',
+    '<div class="title-copy"><p class="bangla" lang="bn">দেশি রান্না</p><h1 id="game-title"><span data-copy="Deshi"></span><br><em data-copy="Cooking"></em></h1>',
+    '<p class="tagline" data-copy="Brew cha and run a roadside tea stall in rural Bangladesh."></p>',
+    '<div class="title-actions"><button class="primary resume-link" data-screen="game" hidden><span data-copy="Continue run"></span><span aria-hidden="true">→</span></button>',
     '<button class="primary" data-start="solo">Play solo</button>',
     '<button class="secondary" data-start="coop">Local co-op</button></div>',
-    '<div class="title-support"><button class="text-button" data-screen="guide">How to play</button><span class="title-record" data-record hidden></span></div></div></section>',
-    '<section class="play-view" aria-label="Game information" hidden>',
-    '<header class="run-head"><div class="run-stats" data-stats></div><button class="quiet" data-screen="pause">Pause <kbd>Esc</kbd></button></header>',
-    '<aside class="orders" aria-labelledby="order-heading" hidden><h2 id="order-heading">Orders</h2><div class="panel-body" data-orders></div></aside>',
-    '<details class="recipe-panel" open><summary>Recipes</summary><div class="panel-body" data-recipes></div></details>',
+    '<div class="title-support"><button class="text-button" data-screen="guide" data-copy="How to play"></button><span class="title-record" data-record hidden></span></div></div></section>',
+    '<section class="play-view" hidden>',
+    '<header class="run-head"><div class="run-stats" data-stats></div><button class="quiet" data-screen="pause"><span data-copy="Pause"></span> <kbd>Esc</kbd></button></header>',
+    '<aside class="orders" aria-labelledby="order-heading" hidden><h2 id="order-heading" data-copy="Orders"></h2><div class="panel-body" data-orders></div></aside>',
+    '<details class="recipe-panel" open><summary data-copy="Recipes"></summary><div class="panel-body" data-recipes></div></details>',
     '<div class="play-dock"><p class="notice" data-notice role="status" hidden></p>',
     '<div class="dock-meta"><p class="station-state" data-cooking hidden></p><div class="phase-controls" data-phase hidden></div></div>',
     '<div class="hands" data-hands></div>',
-    '<div class="touch"><div class="touch-move">' + CONTROL_KEYS.slice(0, 4).map(([key, label]) => '<button aria-label="Move ' + label + '" data-control="' + key + '">' + label + '</button>').join("") + '</div>',
-    '<div class="touch-actions">' + CONTROL_KEYS.slice(4).map(([key, label]) => '<button data-control="' + key + '">' + label + '</button>').join("") + '</div></div></div>',
+    '<div class="touch"><div class="touch-move">' + CONTROL_KEYS.slice(0, 4).map(([key, label, direction]) => '<button data-copy-label="' + direction + '" data-control="' + key + '">' + label + '</button>').join("") + '</div>',
+    '<div class="touch-actions">' + CONTROL_KEYS.slice(4).map(([key, label]) => '<button data-control="' + key + '" data-copy="' + label + '"></button>').join("") + '</div></div></div>',
     '</section><div class="scrim" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1"></section></div>',
   ].join("");
 
@@ -121,12 +135,19 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   const onInput = (event: Event) => {
     if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
     const input = event.target;
+    if (input instanceof HTMLSelectElement && input.name === "language") {
+      const language = input.value === "bn" ? "bn" : "en";
+      if (language !== settings.language) {
+        actions.setting("language", language);
+        get(dialog, 'select[name="language"]').focus();
+      }
+    }
     if (input instanceof HTMLSelectElement && input.name === "quality") actions.setting("quality", input.value === "low" ? "low" : "high");
     if (input instanceof HTMLSelectElement && input.name === "uniform") actions.setting("uniform", input.value === "indigo" ? "indigo" : "classic");
     if (!(input instanceof HTMLInputElement)) return;
     if (input.name === "volume") {
       actions.setting("volume", Number(input.value));
-      get(dialog, "output").textContent = input.value + "%";
+      get(dialog, "output").textContent = number(Number(input.value)) + "%";
     }
     if (input.name === "motion" || input.name === "relaxed") actions.setting(input.name, input.checked);
   };
@@ -168,115 +189,170 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
 
   function updateRecords(): void {
     record.hidden = records.day === 0;
-    record.textContent = "Best day " + records.day + " · Reputation " + records.reputation;
+    record.textContent = t("Best day {day} · Reputation {reputation}", { day: records.day, reputation: records.reputation });
+  }
+
+  function updateTitle(state: RunState, started: boolean): void {
+    const resumable = started && state.phase !== "game_over";
+    get(title, ".resume-link").hidden = !resumable;
+    solo.className = resumable ? "secondary" : "primary";
+    solo.textContent = t(resumable ? "New solo run" : "Play solo");
+    coop.textContent = t(resumable ? "New co-op run" : "Local co-op");
+    updateRecords();
+  }
+
+  function refreshLanguage(state: RunState, started: boolean): void {
+    document.documentElement.lang = settings.language;
+    document.title = t("Deshi Cooking · Roadside Tea Stall");
+    document.querySelector("#game-canvas")?.setAttribute("aria-label", t("Isometric view of the Deshi Cooking tea stall"));
+    for (const element of root.querySelectorAll<HTMLElement>("[data-copy]")) {
+      element.textContent = t(element.dataset.copy!);
+    }
+    for (const element of root.querySelectorAll<HTMLElement>("[data-copy-label]")) {
+      element.setAttribute("aria-label", t(element.dataset.copyLabel!));
+    }
+    get(title, ".bangla").hidden = settings.language === "bn";
+    play.setAttribute("aria-label", t("Game information"));
+    updateTitle(state, started);
+    if (!scrim.hidden) renderModal(state);
   }
 
   function renderModal(state: RunState): void {
     const hadFocus = dialog.contains(document.activeElement);
     if (screen === "settings") {
       content(dialog, [
-        '<h2 id="dialog-title">Settings</h2><fieldset class="setting-group"><legend>Audio &amp; display</legend>',
-        '<div class="setting"><label for="sound-volume">Sound effects</label><input id="sound-volume" name="volume" type="range" min="0" max="100" value="' + settings.volume + '"><output for="sound-volume">' + settings.volume + '%</output></div>',
-        '<label class="setting">Graphics <select name="quality"><option value="high"' + (settings.quality === "high" ? " selected" : "") + '>High</option><option value="low"' + (settings.quality === "low" ? " selected" : "") + '>Low</option></select></label>',
-        '<label class="setting">Reduced motion <input type="checkbox" name="motion"' + (settings.motion ? " checked" : "") + '></label></fieldset>',
-        '<fieldset class="setting-group"><legend>Gameplay</legend>',
-        '<label class="setting">Staff apron <select name="uniform"><option value="classic">Classic</option><option value="indigo"' + (settings.uniform === "indigo" ? " selected" : "") + (records.reputation < 6 ? ' disabled>Indigo · 6 reputation' : '>Indigo') + '</option></select></label>',
-        '<label class="setting"><span>Relaxed service<small>More patient customers on your next run</small></span><input type="checkbox" name="relaxed"' + (settings.relaxed ? " checked" : "") + '></label></fieldset>',
-        '<div class="dialog-actions"><button class="primary" data-back>Done</button><button class="secondary" data-fullscreen>Toggle fullscreen</button></div>',
+        `<h2 id="dialog-title">${t("Settings")}</h2>`,
+        `<label class="setting">${t("Language")} <select name="language">
+          <option value="en" lang="en"${settings.language === "en" ? " selected" : ""}>English</option>
+          <option value="bn" lang="bn"${settings.language === "bn" ? " selected" : ""}>বাংলা</option>
+        </select></label>`,
+        `<fieldset class="setting-group"><legend>${t("Audio & display")}</legend>`,
+        `<div class="setting"><label for="sound-volume">${t("Sound effects")}</label><input id="sound-volume" name="volume" type="range" min="0" max="100" value="${settings.volume}"><output for="sound-volume">${number(settings.volume)}%</output></div>`,
+        `<label class="setting">${t("Graphics")} <select name="quality">
+          <option value="high"${settings.quality === "high" ? " selected" : ""}>${t("High")}</option>
+          <option value="low"${settings.quality === "low" ? " selected" : ""}>${t("Low")}</option>
+        </select></label>`,
+        `<label class="setting">${t("Reduced motion")} <input type="checkbox" name="motion"${settings.motion ? " checked" : ""}></label></fieldset>`,
+        `<fieldset class="setting-group"><legend>${t("Gameplay")}</legend>`,
+        `<label class="setting">${t("Staff apron")} <select name="uniform">
+          <option value="classic">${t("Classic")}</option>
+          <option value="indigo"${settings.uniform === "indigo" ? " selected" : ""}${records.reputation < 6 ? " disabled" : ""}>${t(records.reputation < 6 ? "Indigo · 6 reputation" : "Indigo")}</option>
+        </select></label>`,
+        `<label class="setting"><span>${t("Relaxed service")}<small>${t("More patient customers on your next run")}</small></span><input type="checkbox" name="relaxed"${settings.relaxed ? " checked" : ""}></label></fieldset>`,
+        `<div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button><button class="secondary" data-fullscreen>${t("Toggle fullscreen")}</button></div>`,
       ].join(""));
     } else if (screen === "guide") {
+      const steps = GUIDE_STEPS.map(([heading, step]) => `<li><b>${t(heading)}</b> ${t(step)}</li>`).join("");
       content(dialog, [
-        '<h2 id="dialog-title">How to play</h2><ol class="guide-list">',
-        '<li><b>Grab ingredients.</b> Face a pictured bin and press <kbd>F</kbd>. Face the recipe’s vessel and press <kbd>F</kbd> again to add it.</li>',
-        '<li><b>Prep.</b> Use an empty counter to stage ingredients or assemble the batch in the pot. Items stay on work surfaces. Press <kbd>E</kbd> at the trash bin to discard scraps.</li>',
-        '<li><b>Cook.</b> Press <kbd>E</kbd> at the loaded stove. Grab a clean glass from the holder and press <kbd>E</kbd> beside the finished pot to fill it.</li>',
-        '<li><b>Serve.</b> Match the picture above a customer. Hold the dish, face their table and press <kbd>E</kbd>.</li>',
-        '<li><b>Wash.</b> Press <kbd>E</kbd> to put dirty dishware in the sink. Hold <kbd>F</kbd> until the bar is full, then press <kbd>F</kbd> to pick it up. The sink clears burnt pots too.</li>',
-        '<li><b>Practice before opening.</b> Try the current menu with one guest or two at a shared table. Ring the service bell for the next round.</li>',
-        '<li><b>Arrange before opening.</b> Turn on Arrange Stall. Use <kbd>F</kbd> to lift and place furniture. Green means the spot is valid. <kbd>E</kbd> cancels the move.</li>',
-        '</ol><details><summary>Controls</summary><p><b>P1</b> WASD · F pick / place · E use</p>',
-        '<p><b>P2</b> Arrow keys · K pick / place · J use</p>',
-        '<p><b>Gamepad</b> Stick/D-pad · West pick / place · South use · Start opens service</p></details>',
-        '<button class="primary" data-back>Back</button>',
+        `<h2 id="dialog-title">${t("How to play")}</h2><ol class="guide-list">${steps}</ol>`,
+        `<details><summary>${t("Controls")}</summary>
+          <p><b>${t("P1")}</b> <kbd>WASD</kbd> · <kbd>F</kbd> ${t("Pick / Place")} · <kbd>E</kbd> ${t("Use")}</p>
+          <p><b>${t("P2")}</b> ${t("Arrow keys")} · <kbd>K</kbd> ${t("Pick / Place")} · <kbd>J</kbd> ${t("Use")}</p>
+          <p><b>${t("Gamepad")}</b> ${t("Stick/D-pad · West pick / place · South use · Start opens service")}</p>
+        </details><button class="primary" data-back>${t("Back")}</button>`,
       ].join(""));
     } else if (screen === "pause") {
-      content(dialog, '<h2 id="dialog-title">Paused</h2><div class="dialog-actions"><button class="primary" data-back>Resume</button><button class="secondary" data-screen="settings">Settings</button><button class="secondary" data-screen="guide">How to play</button><button class="text-button" data-screen="title">Main menu</button></div>');
+      content(dialog, `<h2 id="dialog-title">${t("Paused")}</h2><div class="dialog-actions">
+        <button class="primary" data-back>${t("Resume")}</button>
+        <button class="secondary" data-screen="settings">${t("Settings")}</button>
+        <button class="secondary" data-screen="guide">${t("How to play")}</button>
+        <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
     } else if (screen === "results") {
-      content(dialog, '<h2 id="dialog-title">Closing time</h2><p>Three customers left without their orders.</p><div class="result-stats">'
-        + '<span><b>' + state.day + '</b> Day reached</span><span><b>' + state.served + '</b> Served</span>'
-        + '<span><b>৳' + state.revenue + '</b> Earned</span></div><p>Reputation ' + records.reputation + ' · Serve six customers to unlock the indigo apron.</p><div class="dialog-actions">'
-        + '<button class="primary" data-start="' + (state.players.length > 1 ? "coop" : "solo") + '">New run</button><button class="secondary" data-screen="title">Main menu</button></div>');
+      content(dialog, `<h2 id="dialog-title">${t("Closing time")}</h2><p>${t("Three customers left without their orders.")}</p>
+        <div class="result-stats">
+          <span><b>${number(state.day)}</b> ${t("Day reached")}</span><span><b>${number(state.served)}</b> ${t("Served")}</span>
+          <span><b>৳${number(state.revenue)}</b> ${t("Earned")}</span>
+        </div><p>${t("Reputation {count}", { count: records.reputation })} · ${t("Serve six customers to unlock the indigo apron.")}</p>
+        <div class="dialog-actions"><button class="primary" data-start="${state.players.length > 1 ? "coop" : "solo"}">${t("New run")}</button>
+          <button class="secondary" data-screen="title">${t("Main menu")}</button></div>`);
     } else if (screen === "shop") {
       const cards = state.offers.map(id => {
         const card = BLUEPRINTS.find(candidate => candidate.id === id)!;
         const purchased = state.upgrades.includes(id);
         const affordable = state.money >= card.price;
-        return '<article class="shop-card"><small>' + card.category + '</small><h3>' + card.name + '</h3><p>' + card.description
-          + '</p><button class="secondary" data-buy="' + card.id + '"' + (purchased || !affordable ? " disabled" : "") + '>'
-          + (purchased ? "Purchased" : "৳" + card.price + (affordable ? "" : " · Short on cash")) + '</button></article>';
+        const price = "৳" + number(card.price) + (affordable ? "" : " · " + t("Short on cash"));
+        const category = t(card.category === "Washing" ? "Dishwashing" : card.category);
+        return `<article class="shop-card"><small>${category}</small><h3>${t(card.name)}</h3><p>${t(card.description)}</p>
+          <button class="secondary" data-buy="${id}"${purchased || !affordable ? " disabled" : ""}>${purchased ? t("Purchased") : price}</button></article>`;
       }).join("");
       const modifiers = state.modifierOffers.map(id => {
         const card = MODIFIERS.find(candidate => candidate.id === id)!;
-        return '<button class="modifier" data-modifier="' + id + '"><b>' + card.name + '</b><span>' + card.description + '</span></button>';
+        return `<button class="modifier" data-modifier="${id}"><b>${t(card.name)}</b><span>${t(card.description)}</span></button>`;
       }).join("");
       const shift = state.shiftStart;
-      const recap = shift ? '<div class="result-stats" aria-label="Shift results">'
-        + '<span><b>' + (state.served - shift.served) + '</b> Orders served</span>'
-        + '<span><b>' + (state.misses - shift.misses) + '</b> Orders missed</span>'
-        + '<span><b>৳' + (state.revenue - shift.revenue) + '</b> Earned this shift</span></div>' : "";
-      content(dialog, '<div class="shop-heading"><div><p>DAY ' + state.day + ' COMPLETE</p><h2 id="dialog-title">Blueprint shop</h2></div><div class="shop-budget"><small>Cash</small><b>৳' + state.money + '</b></div></div>'
-        + recap + '<div class="shop-grid">' + (cards || '<p>All available blueprints are installed.</p>') + '</div>'
-        + (modifiers ? '<h3>Choose a condition for the next service</h3><div class="modifier-grid">' + modifiers + '</div>' : '')
-        + '<div class="dialog-actions"><button class="primary" data-next' + (modifiers ? " disabled" : "") + '>Prepare day ' + (state.day + 1) + ' <span aria-hidden="true">→</span></button><button class="text-button" data-screen="title">Main menu</button></div>');
+      const recap = shift ? `<div class="result-stats" aria-label="${t("Shift results")}">
+        <span><b>${number(state.served - shift.served)}</b> ${t("Orders served")}</span>
+        <span><b>${number(state.misses - shift.misses)}</b> ${t("Orders missed")}</span>
+        <span><b>৳${number(state.revenue - shift.revenue)}</b> ${t("Earned this shift")}</span></div>` : "";
+      content(dialog, `<div class="shop-heading"><div><p>${t("DAY {day} COMPLETE", { day: state.day })}</p>
+        <h2 id="dialog-title">${t("Blueprint shop")}</h2></div><div class="shop-budget"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></div></div>
+        ${recap}<div class="shop-grid">${cards || `<p>${t("All available blueprints are installed.")}</p>`}</div>
+        ${modifiers ? `<h3>${t("Choose a condition for the next service")}</h3><div class="modifier-grid">${modifiers}</div>` : ""}
+        <div class="dialog-actions"><button class="primary" data-next${modifiers ? " disabled" : ""}>
+          ${t("Prepare day {day}", { day: state.day + 1 })} <span aria-hidden="true">→</span></button>
+          <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
     }
     if (hadFocus && !dialog.contains(document.activeElement)) dialog.focus();
   }
 
   function updateHud(state: RunState, players: PlayerHud[], cook: string, arranging: boolean): void {
     const phaseLabel = arranging ? "Arranging" : state.practice ? "Practice" : { preparation: "Prep", service: "Service", shop: "Shop", game_over: "Closed" }[state.phase];
-    content(stats, '<div class="run-day"><b>Day ' + state.day + '</b><span class="phase-chip">' + phaseLabel
-      + '</span></div><span class="stat"><small>Cash</small><b>৳' + state.money
-      + '</b></span><span class="stat" data-urgent="' + (state.misses >= 2) + '"><small>Missed</small><b>' + state.misses + '/3</b></span>');
+    content(stats, `<div class="run-day"><b>${t("Day {day}", { day: state.day })}</b><span class="phase-chip">${t(phaseLabel)}</span></div>
+      <span class="stat"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></span>
+      <span class="stat" data-urgent="${state.misses >= 2}"><small>${t("Missed")}</small><b>${number(state.misses)}/${number(3)}</b></span>`);
     const seated = state.customers.filter(isCustomerSeated);
     const queue = state.customers.filter(customer => customer.status === "waiting" || customer.status === "walking").length;
+    const next = state.schedule[state.arrived];
     orderPanel.hidden = state.phase === "preparation" && seated.length === 0 && queue === 0;
-    content(orders, seated.map(customer => {
-      const patience = Math.ceil(Math.max(0, customer.patience));
-      const percent = Math.round(patience / customer.maxPatience * 100);
+    const tickets = seated.map(customer => {
+      const seconds = Math.ceil(Math.max(0, customer.patience));
+      const percent = Math.round(seconds / customer.maxPatience * 100);
       const isDrink = CONFIG.recipes.find(recipe => recipe.resultDish === customer.dish)?.servingContainer === "cup";
-      const orderStatus = customer.status === "served" ? "Waiting for other order"
-        : customer.status === "eating" ? (isDrink ? "Drinking" : "Eating") : state.practice ? "" : patience + "s";
-      return '<article class="order-card"><div class="order-row"><div class="order-art"><img class="food-icon" src="' + foodArt(customer.dish)
-        + '" alt=""><img class="guest-portrait" src="' + portraitArt(customer.id, false) + '" alt=""></div><div class="order-text"><b>' + ITEMS.dishes[customer.dish].label + '</b>'
-        + (orderStatus ? '<small data-urgent="' + (customer.status === "ordering" && percent < 22) + '">' + orderStatus + '</small>' : '') + '</div></div>'
-        + (customer.status === "ordering" && !state.practice ? '<div class="patience" style="--patience:' + Math.min(100, percent) + '%" data-low="' + (percent < 22) + '"><i></i></div>' : '')
-        + '</article>';
-    }).join("") + (queue ? '<p class="minor">' + queue + ' arriving / waiting</p>' : "")
-      + (seated.length === 0 && queue === 0 ? '<p class="minor">' + (state.phase === "preparation" ? "Open service when ready." : "Waiting for customers.") + '</p>' : "")
+      const urgent = customer.status === "ordering" && percent < 22;
+      const orderStatus = customer.status === "served" ? t("Waiting for other order")
+        : customer.status === "eating" ? t(isDrink ? "Drinking" : "Eating") : state.practice ? "" : t("{seconds}s", { seconds });
+      return `<article class="order-card"><div class="order-row">
+        <div class="order-art"><img class="food-icon" src="${foodArt(customer.dish)}" alt="">
+          <img class="guest-portrait" src="${portraitArt(customer.id, false)}" alt=""></div>
+        <div class="order-text"><b>${t(ITEMS.dishes[customer.dish].label)}</b>
+          ${orderStatus ? `<small data-urgent="${urgent}">${orderStatus}</small>` : ""}</div></div>
+        ${customer.status === "ordering" && !state.practice ? `<div class="patience" style="--patience:${Math.min(100, percent)}%" data-low="${urgent}"><i></i></div>` : ""}
+        </article>`;
+    }).join("");
+    content(orders, tickets + (queue ? `<p class="minor">${t("{count} arriving / waiting", { count: queue })}</p>` : "")
+      + (!seated.length && !queue ? `<p class="minor">${t(state.phase === "preparation" ? "Open service when ready." : "Waiting for customers.")}</p>` : "")
       + (state.phase === "service" && !state.practice
-        ? '<p class="minor">Arrivals ' + state.arrived + ' / ' + state.schedule.length
-          + (state.schedule[state.arrived] ? ' · Next in ' + Math.max(0, Math.ceil(state.schedule[state.arrived]!.at - state.elapsed)) + 's' : '') + '</p>'
-        : ""));
+        ? `<p class="minor">${t("Arrivals {arrived} / {total}", { arrived: state.arrived, total: state.schedule.length })}
+          ${next ? " · " + t("Next in {time}", { time: t("{seconds}s", { seconds: Math.max(0, Math.ceil(next.at - state.elapsed)) }) }) : ""}</p>` : ""));
     content(recipes, CONFIG.recipes.map(recipe => {
-      const unlocked = (recipe.unlockDay ?? 1) <= state.day;
-      return '<div class="recipe-row" data-locked="' + !unlocked + '"><img class="food-icon" src="' + foodArt(recipe.resultDish)
-        + '" alt=""><div><b>' + recipe.name + '</b><small>' + (unlocked ? RECIPE_STATIONS[recipe.resultDish] : "Day " + recipe.unlockDay)
-        + '</small>' + (unlocked ? '<div class="ingredient-icons">' + recipe.requiredIngredients.map(ingredient =>
-          '<img src="' + foodArt(ingredient) + '" alt="' + ITEMS.ingredients[ingredient].label + '" title="' + ITEMS.ingredients[ingredient].label + '">').join("") + '</div>' : "") + '</div></div>';
+      const day = recipe.unlockDay ?? 1;
+      const unlocked = day <= state.day;
+      const ingredients = unlocked ? recipe.requiredIngredients.map(ingredient => {
+        const label = t(ITEMS.ingredients[ingredient].label);
+        return `<img src="${foodArt(ingredient)}" alt="${label}" title="${label}">`;
+      }).join("") : "";
+      return `<div class="recipe-row" data-locked="${!unlocked}"><img class="food-icon" src="${foodArt(recipe.resultDish)}" alt="">
+        <div><b>${t(recipe.name)}</b><small>${unlocked ? t(RECIPE_STATIONS[recipe.resultDish]) : t("Day {day}", { day })}</small>
+          ${ingredients ? `<div class="ingredient-icons">${ingredients}</div>` : ""}</div></div>`;
     }).join(""));
     const phaseMarkup = state.phase === "preparation"
-      ? '<button class="secondary" data-layout aria-pressed="' + arranging + '">' + (arranging ? "Done arranging" : "Arrange stall") + '</button>'
-        + (!arranging ? '<button class="secondary" data-practice>Practice</button><button class="secondary" data-practice="pair">Practice for two</button><button class="primary" data-open>Open service <kbd>Enter</kbd></button>' : '')
-      : (state.practice ? '<button class="secondary" data-practice>End practice</button>' : '')
-        + (canCallCustomer(state) ? '<button class="secondary" data-bell>' + (state.practiceTableId ? "Call next pair" : "Call next customer") + '</button>' : "");
+      ? `<button class="secondary" data-layout aria-pressed="${arranging}">${t(arranging ? "Done arranging" : "Arrange stall")}</button>`
+        + (!arranging ? `<button class="secondary" data-practice>${t("Practice")}</button><button class="secondary" data-practice="pair">${t("Practice for two")}</button>
+          <button class="primary" data-open>${t("Open service")} <kbd>Enter</kbd></button>` : "")
+      : (state.practice ? `<button class="secondary" data-practice>${t("End practice")}</button>` : "")
+        + (canCallCustomer(state) ? `<button class="secondary" data-bell>${t(state.practiceTableId ? "Call next pair" : "Call next customer")}</button>` : "");
     content(phase, phaseMarkup);
     phase.hidden = phaseMarkup.length === 0;
-    content(hand, players.map((player, index) => '<div class="hand"><div class="staff-art"><img class="staff-portrait" src="' + portraitArt(index, true) + '" alt="">'
-      + (players.length > 1 ? '<span>P' + (index + 1) + '</span>' : '') + '</div><section><b>' + (player.food
-        ? '<img class="held-icon" src="' + foodArt(player.food) + '" alt="">' : "") + player.carried
-      + '</b><div>' + (player.actions.length > 0 ? player.actions.map(action => '<span><kbd>' + action.key + '</kbd> ' + action.label + '</span>').join("")
-        : '<span><kbd>' + (index === 0 ? "F" : "K") + '</kbd> Pick / Place</span><span><kbd>' + (index === 0 ? "E" : "J") + '</kbd> Use</span>')
-      + '</div></section></div>').join(""));
+    content(hand, players.map((player, index) => {
+      const actions = player.actions.length ? player.actions : [
+        { key: index === 0 ? "F" : "K", label: t("Pick / Place") },
+        { key: index === 0 ? "E" : "J", label: t("Use") },
+      ];
+      return `<div class="hand"><div class="staff-art"><img class="staff-portrait" src="${portraitArt(index, true)}" alt="">
+        ${players.length > 1 ? `<span title="${t(index === 0 ? "P1" : "P2")}">${t("P{index}", { index: index + 1 })}</span>` : ""}</div>
+        <section><b>${player.food ? `<img class="held-icon" src="${foodArt(player.food)}" alt="">` : ""}${player.carried}</b>
+        <div>${actions.map(action => `<span><kbd>${action.key}</kbd> ${action.label}</span>`).join("")}</div></section></div>`;
+    }).join(""));
     cooking.textContent = cook;
     cooking.hidden = cook.length === 0;
   }
@@ -301,16 +377,11 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     } else if (wasModal && previousFocus?.isConnected) {
       previousFocus.focus();
     }
-    const resumable = started && state.phase !== "game_over";
-    get(title, ".resume-link").hidden = !resumable;
-    solo.className = resumable ? "secondary" : "primary";
-    solo.textContent = resumable ? "New solo run" : "Play solo";
-    coop.textContent = resumable ? "New co-op run" : "Local co-op";
-    updateRecords();
+    updateTitle(state, started);
   }
 
   return {
-    show, renderModal, updateHud,
+    show, renderModal, refreshLanguage, updateHud,
     message(message: string): void {
       if (status.textContent !== message) status.textContent = message;
       status.hidden = message.length === 0;

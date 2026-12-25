@@ -17,6 +17,13 @@ const WALK_SEQUENCE = ["stride-a", "passing", "stride-b", "passing"] as const;
 const COOK_VIEWS = ["straight-front", "front", "profile", "rear", "straight-rear", "rear", "profile", "front"] as const;
 const HEAD_ON_WALK = ["stride-a", "passing", "stride-b", "passing-return"] as const;
 
+// Stool surface in tea-stall.glb, with the hip pivots measured in the 256px sprites.
+const STOOL_TOP = 0.433;
+const SEATED_HIPS = {
+  "guest-indigo": { front: [107, 169], rear: [112, 174] },
+  "guest-ochre": { front: [96, 170], rear: [105, 174] },
+} as const;
+
 export class CharacterSprite {
   readonly object = new THREE.Group();
   readonly heldAnchor = new THREE.Group();
@@ -83,7 +90,8 @@ export class CharacterSprite {
     const stance = carrying
       ? (moving && stepIndex % 2 === 0 ? (headOn && stepIndex === 2 ? "carry-step-return" : "carry-step") : "carry")
       : moving ? (headOn ? HEAD_ON_WALK[stepIndex] : WALK_SEQUENCE[stepIndex]) : "idle";
-    const frame = seated ? "seated" : view + "-" + stance;
+    const seat = seated && !cook ? SEATED_HIPS[this.actor][front ? "front" : "rear"] : undefined;
+    const frame = seat ? (front ? "seated" : "seated-rear") : view + "-" + stance;
     this.material.map = this.art.get(this.actor, frame);
     this.material.alphaTest = this.art.alphaCutoff(this.actor, frame);
     this.updateClothing?.(frame);
@@ -96,7 +104,13 @@ export class CharacterSprite {
       : 0;
     const bob = moving && !cook ? Math.abs(Math.sin(this.walkTime * 14)) * 0.015 : 0;
     this.billboard.position.set(0, 0.027 + groundOffset + bob, 0);
-    if (seated) this.billboard.position.addScaledVector(this.viewNormal, 0.32);
+    if (seat) {
+      const [hipX, hipY] = seat;
+      this.billboard.position.y = STOOL_TOP / this.object.scale.y - (SPRITE_TOP - hipY / 256) * verticalSize;
+      this.billboard.position.addScaledVector(this.screenRight, (0.5 - hipX / 256) * side * SPRITE_SIZE);
+      // Keep the sprite legible at the stool edge while retaining its screen position.
+      this.billboard.position.addScaledVector(this.viewNormal, 0.17);
+    }
 
     this.billboard.scale.set(side * SPRITE_SIZE * frameScale, verticalSize * frameScale, 1);
     // Locate the drawn palms in the sprite plane, then move the 3D item in front of that plane.

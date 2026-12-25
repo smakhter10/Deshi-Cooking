@@ -24,6 +24,8 @@ import { loadCharacterArt } from "./renderer/characterArt";
 import { buildWorld } from "./renderer/world";
 import { createScenery } from "./renderer/scenery";
 import { createDemoUi, type Screen, type Settings } from "./ui/demoUi";
+import { createTranslator } from "./ui/language";
+import type { MessageValues } from "./core/message";
 import { createEffects } from "./ui/effects";
 import { cookingLabel, playerHud } from "./ui/gameHud";
 import { createPracticeGuide } from "./ui/practiceGuide";
@@ -41,10 +43,12 @@ async function bootstrap(): Promise<() => void> {
   const app = element("#app");
   const canvas = element<HTMLCanvasElement>("#game-canvas");
   const settings = loadSettings();
+  const t = createTranslator(() => settings.language);
+  const runConfig = { ...CONFIG, message: t };
   const records = loadRecords();
   const [stallAssets, characterArt] = await Promise.all([loadStallAssets(), loadCharacterArt()]);
   const stage = createStage(canvas);
-  const labels = createBoardIndicators(element("#labels"), canvas, stage.camera);
+  const labels = createBoardIndicators(element("#labels"), canvas, stage.camera, () => settings.language);
   const effects = createEffects();
   const input = new InputManager(window);
   const checkpoint = loadCheckpoint();
@@ -157,8 +161,8 @@ async function bootstrap(): Promise<() => void> {
     else if (screen === "settings" || screen === "guide") show(previousScreen);
   }
 
-  function notify(text: string): void {
-    notice = text;
+  function notify(text: string, values?: MessageValues): void {
+    notice = t(text, values);
     noticeUntil = performance.now() + 2850;
   }
 
@@ -214,7 +218,7 @@ async function bootstrap(): Promise<() => void> {
     }
     disposeViews();
     practiceOriginal = state;
-    practiceGuide = withPair ? null : createPracticeGuide();
+    practiceGuide = withPair ? null : createPracticeGuide(t);
     state = session;
     arranging = false;
     carry = null;
@@ -232,6 +236,11 @@ async function bootstrap(): Promise<() => void> {
   function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
     settings[key] = value;
     writeStorage("deshi-tong.settings", settings);
+    if (key === "language") {
+      noticeUntil = 0;
+      ui.message("");
+      ui.refreshLanguage(state, started);
+    }
     if (key === "quality") resize();
     if (key === "uniform") {
       disposeViews();
@@ -266,7 +275,8 @@ async function bootstrap(): Promise<() => void> {
       disposeViews();
       views = createViews();
       const newDish = CONFIG.recipes.find(recipe => recipe.unlockDay === state.day);
-      notify(newDish ? newDish.name + " added to the kitchen menu" : "Day " + state.day + " · The stall is clean and restocked");
+      if (newDish) notify("{item} added to the kitchen menu", { item: t(newDish.name) });
+      else notify("Day {day} · The stall is clean and restocked", { day: state.day });
       show("game");
     },
     purchase(id) {
@@ -354,6 +364,7 @@ async function bootstrap(): Promise<() => void> {
   window.addEventListener("resize", resize);
   window.addEventListener("keydown", down);
   document.addEventListener("visibilitychange", onVisibility);
+  ui.refreshLanguage(state, started);
   show("title");
 
   function render(now: number): void {
@@ -371,7 +382,7 @@ async function bootstrap(): Promise<() => void> {
       notices.length = 0;
       const inputs = state.players.map((player, index) => input.sampleInput(player.id, index));
       if (inputs.some(current => current.confirm)) service();
-      updateRun(state, inputs, FIXED_DT, CONFIG, events, notices, arranging);
+      updateRun(state, inputs, FIXED_DT, runConfig, events, notices, arranging);
       if (arranging) arrangeInputs(inputs);
       for (const event of events) {
         if (event.type === "DISH_CREATED") effects.play("ready", settings.volume);
@@ -411,19 +422,19 @@ async function bootstrap(): Promise<() => void> {
     labels.sync(state, activeCookingCatalog(state, CONFIG), screen === "game", views.items, carry?.objectId);
     if (now - lastHud >= 75 && screen === "game") {
       const hands = state.players.map((candidate, index) => {
-        const hand = playerHud(state, candidate, index);
+        const hand = playerHud(state, candidate, index, runConfig);
         if (!arranging) return hand;
         const pick = index === 0 ? "F" : "K";
         const use = index === 0 ? "E" : "J";
         if (carry?.playerId === candidate.id) {
           return {
-            carried: INTERACTABLES[preview?.furniture?.type ?? ""]?.label ?? "Furniture",
-            actions: [{ key: pick, label: preview?.allowed ? "Place furniture" : "Find a green tile" }, { key: use, label: "Cancel move" }],
+            carried: t(INTERACTABLES[preview?.furniture?.type ?? ""]?.label ?? "Furniture"),
+            actions: [{ key: pick, label: t(preview?.allowed ? "Place furniture" : "Find a green tile") }, { key: use, label: t("Cancel move") }],
           };
         }
-        return { ...hand, actions: [{ key: pick, label: carry ? "Teammate is arranging" : "Lift furniture" }] };
+        return { ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] };
       });
-      ui.updateHud(state, hands, cookingLabel(state), arranging);
+      ui.updateHud(state, hands, cookingLabel(state, runConfig), arranging);
       const practiceHint = practiceGuide?.(state) ?? "";
       ui.message(now < noticeUntil ? notice : practiceHint);
       lastHud = now;
@@ -455,7 +466,10 @@ try {
 } catch (error) {
   const message = document.createElement("p");
   message.className = "startup-error";
-  message.textContent = "Deshi Cooking could not load the kitchen. Reload the page and check that WebGL is enabled.";
+  const language = loadSettings().language;
+  document.documentElement.lang = language;
+  const t = createTranslator(() => language);
+  message.textContent = t("Deshi Cooking could not load the kitchen. Reload the page and check that WebGL is enabled.");
   document.querySelector("#ui")?.append(message);
   console.error(error);
 }

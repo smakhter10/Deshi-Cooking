@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { beginPractice, startService } from "../core/run";
 import { CONFIG, newDemo } from "../data/demo";
-import { clearCheckpoint, loadCheckpoint, saveCheckpoint } from "./storage";
+import { clearCheckpoint, loadCheckpoint, loadSettings, saveCheckpoint, writeStorage } from "./storage";
+import { createTranslator } from "./language";
+import { playerHud } from "./gameHud";
 
 const values = new Map<string, string>();
 
@@ -15,6 +17,26 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("language settings", () => {
+  it("defaults older settings to English and saves Bangla without changing controls", () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    values.set("deshi-tong.settings", JSON.stringify({ volume: 30 }));
+    const settings = loadSettings();
+    expect(settings).toMatchObject({ language: "en", volume: 30 });
+    const state = newDemo(1, false, false);
+    const player = state.players[0]!;
+    player.position = { x: 1, y: 2 };
+    player.facing = "up";
+    const config = { ...CONFIG, message: createTranslator(() => settings.language) };
+    expect(playerHud(state, player, 0, config).actions).toContainEqual({ key: "F", label: "Pick up Water" });
+
+    settings.language = "bn";
+    writeStorage("deshi-tong.settings", settings);
+    expect(loadSettings()).toEqual(settings);
+    expect(playerHud(state, player, 0, config).actions).toContainEqual({ key: "F", label: "পানি তুলে নিন" });
+  });
+});
 
 describe("run checkpoints", () => {
   it("round-trips preparation and leaves live or practice changes out of the checkpoint", () => {

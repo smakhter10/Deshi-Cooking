@@ -1,53 +1,57 @@
 import { getPhaseRemaining } from "../core/cooking";
 import { getCarriedItem, getContainerContents, getItemLabel } from "../core/items";
-import { activeCookingCatalog, interactionHint, pickupHint, type RunState } from "../core/run";
+import { activeCookingCatalog, interactionHint, pickupHint, type RunConfig, type RunState } from "../core/run";
+import { formatMessage, type MessageFormatter } from "../core/message";
 import type { ItemState, PlayerState } from "../core/types";
 import { CONFIG, ITEMS } from "../data/demo";
 import type { PlayerHud } from "./demoUi";
 
-function name(item: ItemState): string {
-  const label = getItemLabel(item, ITEMS);
-  return item.burnt ? label + " (burnt)" : item.kind === "container" && item.dirty ? "Dirty " + label.toLowerCase() : label;
+function name(item: ItemState, t: MessageFormatter): string {
+  const label = t(getItemLabel(item, ITEMS));
+  return item.burnt ? t("{item} (burnt)", { item: label })
+    : item.kind === "container" && item.dirty ? t("Dirty {item}", { item: label.toLowerCase() }) : label;
 }
 
-export function playerHud(state: RunState, player: PlayerState, index: number): PlayerHud {
+export function playerHud(state: RunState, player: PlayerState, index: number, config: RunConfig = CONFIG): PlayerHud {
+  const t = config.message ?? formatMessage;
   const carried = getCarriedItem(state, player);
   const parts = carried?.kind === "container" ? getContainerContents(state, carried.id) : [];
   const actions = [];
-  const pickup = pickupHint(state, player, CONFIG);
-  const use = interactionHint(state, player, CONFIG);
+  const pickup = pickupHint(state, player, config);
+  const use = interactionHint(state, player, config);
   if (pickup) actions.push({ key: index === 0 ? "F" : "K", label: pickup });
   if (use) actions.push({ key: index === 0 ? "E" : "J", label: use });
-  const contents = parts.map(name);
+  const contents = parts.map(part => name(part, t));
   const dish = parts.find(item => item.kind === "dish");
   return {
     actions,
-    carried: carried ? name(carried) + (contents.length ? " · " + contents.join(", ") : "") : "Empty hands",
+    carried: carried ? name(carried, t) + (contents.length ? " · " + contents.join(", ") : "") : t("Empty hands"),
     food: carried?.kind === "ingredient" ? carried.type : dish?.type,
   };
 }
 
-export function cookingLabel(state: RunState): string {
-  const catalog = activeCookingCatalog(state, CONFIG);
+export function cookingLabel(state: RunState, config: RunConfig = CONFIG): string {
+  const t = config.message ?? formatMessage;
+  const catalog = activeCookingCatalog(state, config);
   const labels: string[] = [];
   for (const appliance of state.appliances) {
     const process = appliance.processId ? catalog[appliance.processId] : undefined;
     if (!process) continue;
-    const dish = process.resultDish ? ITEMS.dishes[process.resultDish].label : "Batch";
-    const time = Math.ceil(getPhaseRemaining(process, appliance.state, appliance.elapsed));
+    const item = t(process.resultDish ? ITEMS.dishes[process.resultDish].label : "Batch");
+    const time = t("{seconds}s", { seconds: Math.ceil(getPhaseRemaining(process, appliance.state, appliance.elapsed)) });
     switch (appliance.state) {
       case "preparing":
       case "cooking":
-        labels.push(dish + " · " + time + "s");
+        labels.push(t("{item} · {time}", { item, time }));
         break;
       case "ready":
-        labels.push(dish + " ready");
+        labels.push(t("{item} ready", { item }));
         break;
       case "burning":
-        labels.push(dish + " burning · " + time + "s");
+        labels.push(t("{item} burning · {time}", { item, time }));
         break;
       case "burnt":
-        labels.push(dish + " burnt · rinse pot");
+        labels.push(t("{item} burnt · rinse pot", { item }));
         break;
     }
   }

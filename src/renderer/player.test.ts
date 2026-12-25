@@ -138,8 +138,17 @@ describe("character walking frames", () => {
     expect(get).toHaveBeenLastCalledWith("guest-ochre", "rear-stride-b");
     actor.pose(Math.PI, false, false, false, 0);
     expect(get).toHaveBeenLastCalledWith("guest-ochre", "rear-idle");
-    actor.pose(0, false, false, true, 0);
-    expect(get).toHaveBeenLastCalledWith("guest-ochre", "seated");
+    const sprite = actor.object.getObjectByName("character-sprite")!;
+    for (const [heading, frame, mirror] of [
+      [0, "seated", true],
+      [Math.PI / 2, "seated", false],
+      [Math.PI, "seated-rear", false],
+      [-Math.PI / 2, "seated-rear", true],
+    ] as const) {
+      actor.pose(heading, false, false, true, 0);
+      expect(get).toHaveBeenLastCalledWith("guest-ochre", frame);
+      expect(sprite.scale.x < 0).toBe(mirror);
+    }
 
     actor.dispose();
     texture.dispose();

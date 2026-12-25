@@ -6,16 +6,19 @@ import { dishwareAtSink, dishwareNeedsWash, WASH_SECONDS, type RunState } from "
 import type { Position } from "../core/types";
 import { foodArt } from "../data/art";
 import { ITEMS } from "../data/demo";
+import { createTranslator, type Language } from "../ui/language";
 import type { ItemView } from "./itemView";
 
 const PHASES = { preparing: "Heating", cooking: "Brewing", ready: "Ready", burning: "Burning", burnt: "Burnt" };
 
-export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasElement, camera: THREE.Camera) {
+export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasElement, camera: THREE.Camera, language: () => Language) {
+  const t = createTranslator(language);
   const nodes = new Map<string, HTMLElement>();
   const vector = new THREE.Vector3();
 
   const itemWorld = new THREE.Vector3();
   function sync(state: RunState, catalog: CookingCatalog, active: boolean, items: ItemView, liftedObject?: string): void {
+    const locale = language();
     const seen = new Set<string>();
     const bounds = canvas.getBoundingClientRect();
 
@@ -44,11 +47,12 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
         if (customer.status !== "ordering") continue;
         const label = badge("guest-" + customer.id, "order-bubble", customer.position, 1.24);
         const src = foodArt(customer.dish);
-        if (label.dataset.sprite !== src) {
-          label.dataset.sprite = src;
+        const signature = locale + src;
+        if (label.dataset.sprite !== signature) {
+          label.dataset.sprite = signature;
           const icon = document.createElement("img");
           icon.src = src;
-          icon.alt = ITEMS.dishes[customer.dish].label;
+          icon.alt = t(ITEMS.dishes[customer.dish].label);
           label.replaceChildren(icon, document.createElement("i"));
         }
         const fraction = Math.max(0, customer.patience / customer.maxPatience);
@@ -65,13 +69,13 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
           const ingredients = pot ? getContainerContents(state, pot.id).filter(item => item.kind === "ingredient") : [];
           if (!ingredients.length) continue;
           const label = badge("loaded-" + object.id, "station-load", object.position, 1.11);
-          const signature = ingredients.map(item => item.type).join(",");
+          const signature = locale + ingredients.map(item => item.type).join(",");
           if (label.dataset.sprite === signature) continue;
           label.dataset.sprite = signature;
           label.replaceChildren(...ingredients.map(item => {
             const image = document.createElement("img");
             image.src = foodArt(item.type);
-            image.alt = ITEMS.ingredients[item.type].label;
+            image.alt = t(ITEMS.ingredients[item.type].label);
             return image;
           }));
           continue;
@@ -80,15 +84,15 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
         if (!recipe?.resultDish) continue;
         const label = badge("brew-" + object.id, "station-progress", object.position, 1.25);
         const phase = appliance.state;
-        const signature = phase + recipe.resultDish;
+        const signature = locale + phase + recipe.resultDish;
         if (label.dataset.sprite !== signature) {
           label.dataset.sprite = signature;
           label.dataset.phase = phase;
           const icon = document.createElement("img");
           icon.src = foodArt(recipe.resultDish);
-          icon.alt = ITEMS.dishes[recipe.resultDish].label;
+          icon.alt = t(ITEMS.dishes[recipe.resultDish].label);
           const message = document.createElement("strong");
-          message.textContent = PHASES[phase];
+          message.textContent = t(PHASES[phase]);
           const body = document.createElement("span");
           body.append(message, document.createElement("i"));
           label.replaceChildren(icon, body);
@@ -109,13 +113,15 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
         const wash = state.washing?.sinkId === object.id ? state.washing : undefined;
         const label = badge("wash-" + object.id, "station-progress sink-progress", object.position, 1.25);
         const phase = wash?.active ? "washing" : dishwareNeedsWash(state, dishware) ? "paused" : "ready";
-        if (label.dataset.phase !== phase) {
+        const signature = locale + phase;
+        if (label.dataset.sprite !== signature) {
+          label.dataset.sprite = signature;
           label.dataset.phase = phase;
           const icon = document.createElement("b");
           icon.className = "wash-drop";
           const body = document.createElement("span");
           const message = document.createElement("strong");
-          message.textContent = phase === "washing" ? "Washing" : phase === "paused" ? "Hold to wash" : "Clean";
+          message.textContent = t(phase === "washing" ? "Washing" : phase === "paused" ? "Hold to wash" : "Clean");
           body.append(message, document.createElement("i"));
           label.replaceChildren(icon, body);
         }
@@ -128,9 +134,10 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
         for (const item of getItemsOnObject(state, object.id)) {
           if (item.kind !== "container" || !item.dirty || !items.positionOf(item.id, itemWorld)) continue;
           const label = badgeAtWorld("dirty-" + item.id, "dirty-glass-badge", itemWorld.x, itemWorld.y + 0.29, itemWorld.z);
-          if (!label.firstChild) {
-            label.title = "Dirty " + ITEMS.containers[item.type].label.toLowerCase();
-            label.append(document.createElement("i"));
+          if (label.dataset.locale !== locale) {
+            label.dataset.locale = locale;
+            label.title = t("Dirty {item}", { item: t(ITEMS.containers[item.type].label).toLowerCase() });
+            label.replaceChildren(document.createElement("i"));
           }
         }
       }

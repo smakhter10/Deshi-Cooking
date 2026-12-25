@@ -11,7 +11,7 @@ const STAFF_FRAMES = [
   "front-idle", "rear-idle", "front-carry", "rear-carry", "front-carry-step", "rear-carry-step",
   ...WALK_FRAMES, ...EXTRA_STAFF_FRAMES,
 ] as const;
-const GUEST_FRAMES = ["front-idle", "rear-idle", "seated", ...WALK_FRAMES] as const;
+const GUEST_FRAMES = ["front-idle", "rear-idle", "seated", "seated-rear", ...WALK_FRAMES] as const;
 const FRAMES = {
   ratan: STAFF_FRAMES,
   mili: STAFF_FRAMES,
