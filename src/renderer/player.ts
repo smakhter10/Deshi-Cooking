@@ -24,6 +24,23 @@ const SEATED_HIPS = {
   "guest-ochre": { front: [96, 170], rear: [105, 174] },
 } as const;
 
+// Each drinking frame records the hip pivot and base of the glass in sprite pixels.
+const DRINK_ALIGNMENT = {
+  "guest-indigo": {
+    front: { reach: [114, 175, 182, 132], sip: [114, 175, 148, 90] },
+    rear: { reach: [111, 174, 197, 124], sip: [111, 174, 144, 84] },
+  },
+  "guest-ochre": {
+    front: { reach: [104, 173, 169, 136], sip: [104, 173, 151, 88] },
+    rear: { reach: [100, 174, 194, 134], sip: [100, 174, 148, 86] },
+  },
+} as const;
+
+export interface SeatedDrink {
+  frame: "reach" | "sip";
+  raise: number;
+}
+
 export class CharacterSprite {
   readonly object = new THREE.Group();
   readonly heldAnchor = new THREE.Group();
@@ -77,7 +94,7 @@ export class CharacterSprite {
     }
   }
 
-  pose(angle: number, moving: boolean, carrying: boolean, seated: boolean, dt: number): void {
+  pose(angle: number, moving: boolean, carrying: boolean, seated: boolean, dt: number, drink?: SeatedDrink): void {
     this.walkTime = moving ? this.walkTime + dt : 0;
     const viewAngle = angle - CAMERA_HEADING;
     const front = Math.cos(viewAngle) >= 0;
@@ -90,8 +107,11 @@ export class CharacterSprite {
     const stance = carrying
       ? (moving && stepIndex % 2 === 0 ? (headOn && stepIndex === 2 ? "carry-step-return" : "carry-step") : "carry")
       : moving ? (headOn ? HEAD_ON_WALK[stepIndex] : WALK_SEQUENCE[stepIndex]) : "idle";
-    const seat = seated && !cook ? SEATED_HIPS[this.actor][front ? "front" : "rear"] : undefined;
-    const frame = seat ? (front ? "seated" : "seated-rear") : view + "-" + stance;
+    const seatedView = front ? "front" : "rear";
+    const drinking = seated && !cook && drink ? DRINK_ALIGNMENT[this.actor][seatedView] : undefined;
+    const seat = drinking && drink ? drinking[drink.frame] : seated && !cook ? SEATED_HIPS[this.actor][seatedView] : undefined;
+    const seatedFrame = front ? "seated" : "seated-rear";
+    const frame = seat ? seatedFrame + (drinking && drink ? "-" + drink.frame : "") : view + "-" + stance;
     this.material.map = this.art.get(this.actor, frame);
     this.material.alphaTest = this.art.alphaCutoff(this.actor, frame);
     this.updateClothing?.(frame);
@@ -113,6 +133,16 @@ export class CharacterSprite {
     }
 
     this.billboard.scale.set(side * SPRITE_SIZE * frameScale, verticalSize * frameScale, 1);
+    if (drinking && drink) {
+      const { reach, sip } = drinking;
+      const x = THREE.MathUtils.lerp(reach[2] - reach[0], sip[2] - sip[0], drink.raise);
+      const y = THREE.MathUtils.lerp(reach[1] - reach[3], sip[1] - sip[3], drink.raise);
+      this.heldAnchor.position.set(0, STOOL_TOP / this.object.scale.y, 0)
+        .addScaledVector(this.screenRight, side * SPRITE_SIZE * x / 256)
+        .addScaledVector(this.spriteUp, SPRITE_SIZE * y / 256)
+        .addScaledVector(this.viewNormal, 0.22);
+      return;
+    }
     // Locate the drawn palms in the sprite plane, then move the 3D item in front of that plane.
     const straightRear = view === "straight-rear";
     const handX = view === "straight-front" || straightRear ? 0 : view === "profile" ? 0.23 : 0.20;

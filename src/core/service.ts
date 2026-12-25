@@ -1,7 +1,10 @@
 import { routeMap, routeTo, neighbors, tileKey } from "./navigation";
-import { getContainerContents, getItemsOnObject, getCarriedItem } from "./items";
+import { getContainerContents, getItemsOnObject, getCarriedItem, getItem } from "./items";
 import type { RecipeDefinition } from "./recipes";
 import type { ContainerItemState, DishType, GameState, GridObject, GridPosition, GridState, ItemState, PlayerState, Position } from "./types";
+
+export const CUSTOMER_MEAL_SECONDS = 3.2;
+export const CUSTOMER_SIP_END = 2.18;
 
 export interface Seat {
   stool: GridObject;
@@ -29,6 +32,14 @@ export interface Customer {
 
 export function isCustomerSeated(customer: Customer): boolean {
   return customer.status === "ordering" || customer.status === "served" || customer.status === "eating";
+}
+
+export function customerGlass(state: GameState, customer: Customer): ContainerItemState | undefined {
+  if (!customer.dishwareId || !customer.tableId || !customer.seatId) return undefined;
+  const item = getItem(state, customer.dishwareId);
+  if (item?.kind !== "container" || item.type !== "cup" || !item.inUse || item.location.type !== "object") return undefined;
+  if (item.location.objectId !== customer.tableId || item.location.seatId !== customer.seatId) return undefined;
+  return item;
 }
 
 export function entranceOf(grid: GridState): GridPosition {

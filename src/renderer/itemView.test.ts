@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { Vector3 } from "three";
 import { gridToWorld } from "../core/coords";
 import { createContainerItem } from "../core/items";
 import { newDemo, SURFACES } from "../data/demo";
@@ -21,6 +22,17 @@ it("keeps two place settings on their own sides when one guest's glass is cleare
   expect(bottomPosition.x).toBeCloseTo(center.x);
   expect(bottomPosition.z).toBeGreaterThan(center.z);
   expect(leftPosition.y).toBeCloseTo(bottomPosition.y);
+
+  const heldLeft = leftPosition.clone().add(new Vector3(-0.32, 0.31, 0));
+  view.sync(state, 0, undefined, new Map([["left", { position: heldLeft, lift: 1, tilt: 0.4, facing: Math.PI / 2 }]]));
+  expect(view.group.getObjectByName("item-left")!.position).toEqual(heldLeft);
+  expect(view.group.getObjectByName("item-left")!.rotation.z).toBeCloseTo(0.4);
+  expect(view.group.getObjectByName("item-bottom")!.position).toEqual(bottomPosition);
+  expect(left.location).toMatchObject({ objectId: table.id, seatId: "stool-1" });
+
+  view.sync(state, 0);
+  expect(view.group.getObjectByName("item-left")!.position).toEqual(leftPosition);
+  expect(view.group.getObjectByName("item-left")!.rotation.z).toBe(0);
 
   bottom.dirty = true;
   state.items = [bottom];

@@ -148,6 +148,13 @@ describe("character walking frames", () => {
       actor.pose(heading, false, false, true, 0);
       expect(get).toHaveBeenLastCalledWith("guest-ochre", frame);
       expect(sprite.scale.x < 0).toBe(mirror);
+      actor.pose(heading, false, false, true, 0, { frame: "reach", raise: 0 });
+      expect(get).toHaveBeenLastCalledWith("guest-ochre", frame + "-reach");
+      const reach = actor.heldAnchor.position.clone();
+      actor.pose(heading, false, false, true, 0, { frame: "sip", raise: 1 });
+      expect(get).toHaveBeenLastCalledWith("guest-ochre", frame + "-sip");
+      expect(sprite.scale.x < 0).toBe(mirror);
+      expect(actor.heldAnchor.position.y).toBeGreaterThan(reach.y);
     }
 
     actor.dispose();

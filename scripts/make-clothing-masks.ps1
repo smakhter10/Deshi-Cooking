@@ -26,14 +26,14 @@ function Get-GarmentWeight([Drawing.Color]$pixel, [bool]$sageApron) {
 }
 
 $frames = Get-ChildItem -LiteralPath $actorFolder -Filter $Filter | Where-Object {
-    $_.BaseName -match '^(ratan|mili|guest-ochre)-(seated(-rear)?|(front|rear|straight-front|profile|straight-rear)-(idle|carry|carry-step|stride-a|passing|stride-b))$'
+    $_.BaseName -match '^(ratan|mili|guest-ochre)-(seated(-rear)?(-(reach|sip))?|(front|rear|straight-front|profile|straight-rear)-(idle|carry|carry-step|stride-a|passing|stride-b))$'
 }
 foreach ($frame in $frames) {
     $sprite = [Drawing.Bitmap]::new($frame.FullName)
     $mask = [Drawing.Bitmap]::new($sprite.Width, $sprite.Height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
     try {
         $sageApron = $frame.Name.StartsWith('mili-')
-        $seated = $frame.BaseName -match '-seated(-rear)?$'
+        $seated = $frame.BaseName -match '-seated(-rear)?(-(reach|sip))?$'
         # Keep the head and trousers outside the search area, including the checked lungi.
         $top = if ($seated) { 75 } elseif ($sageApron) { 70 } else { 59 }
         $hem = if ($seated) { 173 } else { 201 }

@@ -377,9 +377,17 @@ describe("playable demo", () => {
     expect(lal!.eatingTime).toBe(dudh!.eatingTime);
     tick(run, 3);
     expect(run.customers.every(customer => customer.status === "eating")).toBe(true);
+    for (const guest of [lal!, dudh!]) {
+      expect(getContainerContents(run, guest.dishwareId!)).toHaveLength(0);
+      expect(getItem(run, guest.dishwareId!)).toMatchObject({ inUse: true, location: { seatId: guest.seatId } });
+    }
     tick(run, 0.3);
     expect(run.customers.every(customer => customer.status === "leaving")).toBe(true);
-    expect(getContainerContents(run, firstGlass)).toHaveLength(0);
+    for (const guest of [lal!, dudh!]) {
+      const glass = getItem(run, guest.dishwareId!);
+      expect(glass).toMatchObject({ dirty: true, location: { seatId: guest.seatId } });
+      expect(glass).not.toHaveProperty("inUse");
+    }
 
     let waitedAtExit = false;
     for (let step = 0; step < 240 && run.customers.length > 0; step++) {

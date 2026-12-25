@@ -11,7 +11,10 @@ import { stepPlayerMovement } from "./movement";
 import { neighbors, routeMap, tileKey } from "./navigation";
 import { moveObject } from "./placement";
 import type { RecipeDefinition } from "./recipes";
-import { assignPartySeats, entranceOf, findSeats, followRoute, sendToExit, serveOrder, sharedTableSeats, type Customer } from "./service";
+import {
+  assignPartySeats, CUSTOMER_MEAL_SECONDS, CUSTOMER_SIP_END, customerGlass, entranceOf, findSeats,
+  followRoute, sendToExit, serveOrder, sharedTableSeats, type Customer,
+} from "./service";
 import type { ContainerItemState, DishType, GameEvent, GameState, GridPosition, IngredientType, ItemState, PlayerInput, PlayerState } from "./types";
 
 export const BLUEPRINTS = [
@@ -46,7 +49,6 @@ export interface RunEvent {
 }
 
 export const WASH_SECONDS = 3;
-const EATING_SECONDS = 3.2;
 
 export interface RunState extends GameState {
   washing?: { sinkId: string; dishwareId: string; elapsed: number; active?: boolean };
@@ -571,7 +573,7 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
   ));
   for (const customer of readyToEat) {
     customer.status = "eating";
-    customer.eatingTime = EATING_SECONDS;
+    customer.eatingTime = CUSTOMER_MEAL_SECONDS;
   }
 
   for (const customer of state.customers) {
@@ -591,13 +593,20 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
         break;
       case "served":
         break;
-      case "eating":
+      case "eating": {
+        const previous = customer.eatingTime;
         customer.eatingTime -= dt;
+        const sipEnd = CUSTOMER_MEAL_SECONDS - CUSTOMER_SIP_END;
+        if (previous > sipEnd && customer.eatingTime <= sipEnd) {
+          const glass = customerGlass(state, customer);
+          if (glass) emptyVessel(state, glass);
+        }
         if (customer.eatingTime <= 0) {
           finishCustomer(state, customer, config, notices);
           sendToExit(state.grid, customer, entrance);
         }
         break;
+      }
       case "leaving": {
         const reachedExit = followRoute(customer, dt * 2.7);
         if (reachedExit || (customer.approach && Math.hypot(customer.position.x - customer.approach.x, customer.position.y - customer.approach.y) < 0.25)) {

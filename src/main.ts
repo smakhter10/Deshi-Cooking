@@ -407,12 +407,12 @@ async function bootstrap(): Promise<() => void> {
     for (const [index, player] of state.players.entries()) {
       views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, settings.motion ? 0.15 : dt, settings.motion);
     }
-    views.customers.sync(state, screen === "game" ? (settings.motion ? 0.15 : animationDt) : 0, settings.motion);
+    const guestGlasses = views.customers.sync(state, screen === "game" ? (settings.motion ? 0.15 : animationDt) : 0, settings.motion);
     for (const prop of views.world.group.children) {
       if (state.grid.objects[prop.name]) prop.visible = prop.name !== carry?.objectId;
     }
     views.scenery.sync(screen === "game" ? animationDt : 0, settings.motion);
-    views.items.sync(state, animationDt, carry?.objectId);
+    views.items.sync(state, animationDt, carry?.objectId, guestGlasses);
     views.serviceParticles.sync(state, views.items, animationDt, screen === "game" && !settings.motion);
     views.supplies.sync();
     const preview = arranging ? arrangePreview() : null;

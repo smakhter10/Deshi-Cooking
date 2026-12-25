@@ -18,10 +18,17 @@ import { cylinder, disposeGeometries } from "./meshKit";
  * simulation state and never mutates it.
  */
 
+export interface GuestGlassMotion {
+  position: THREE.Vector3;
+  lift: number;
+  tilt: number;
+  facing: number;
+}
+
 export interface ItemView {
   readonly group: THREE.Group;
   /** Sync meshes with the current state; dtSeconds only drives the held-item bob. */
-  sync(state: GameState, dtSeconds: number, liftedObject?: string): void;
+  sync(state: GameState, dtSeconds: number, liftedObject?: string, guestGlasses?: ReadonlyMap<string, GuestGlassMotion>): void;
   positionOf(itemId: string, target: THREE.Vector3): boolean;
   dispose(): void;
 }
@@ -105,7 +112,7 @@ export function createItemView(
   return {
     group,
 
-    sync(state: GameState, dtSeconds: number, liftedObject?: string): void {
+    sync(state: GameState, dtSeconds: number, liftedObject?: string, guestGlasses?: ReadonlyMap<string, GuestGlassMotion>): void {
       elapsed += Math.max(0, dtSeconds);
       const seen = new Set<string>();
 
@@ -174,6 +181,13 @@ export function createItemView(
         );
         mesh.position.set(center.x + slot.x, slot.y, center.z + slot.z);
         mesh.rotation.y = onSurface.indexOf(item) * 0.45;
+        const drink = guestGlasses?.get(item.id);
+        if (drink && object.type === "table") {
+          mesh.position.lerp(drink.position, drink.lift);
+          mesh.position.y += Math.sin(Math.PI * drink.lift) * 0.08;
+          mesh.rotation.x = -Math.cos(drink.facing) * drink.tilt;
+          mesh.rotation.z = Math.sin(drink.facing) * drink.tilt;
+        }
       }
 
       for (const itemId of [...entries.keys()]) {
