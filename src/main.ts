@@ -6,7 +6,7 @@ import {
 } from "./core/run";
 import type { GameEvent, PlayerInput, Position } from "./core/types";
 import { CONFIG, INTERACTABLES, SURFACES, newDemo } from "./data/demo";
-import { InputManager, isTextEntryTarget } from "./input/inputManager";
+import { InputManager, hasNativeKeyboardAction } from "./input/inputManager";
 import { createApplianceView } from "./renderer/applianceView";
 import { createBoardIndicators } from "./renderer/boardLabels";
 import { createArrangeView } from "./renderer/arrangeView";
@@ -296,7 +296,7 @@ async function bootstrap(): Promise<() => void> {
       else back();
       return;
     }
-    if (screen !== "game" || isTextEntryTarget(event.target)) return;
+    if (screen !== "game" || hasNativeKeyboardAction(event)) return;
     if (event.code === "Enter") {
       event.preventDefault();
       service();

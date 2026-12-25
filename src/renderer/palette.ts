@@ -7,8 +7,6 @@ export const PALETTE = {
   roadEdge: 0xc3aa8a,
 
   // Restaurant shell
-  floorLight: 0xf4e5c9,
-  floorDark: 0xcd7956,
   floorBase: 0x6d4a36,
   wall: 0xf1e2c8,
   wallShade: 0xe3d0b0,

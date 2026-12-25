@@ -14,8 +14,10 @@ const CONTROLLER_ACTIONS: ReadonlyArray<readonly [number, Action]> = [
   [0, "interact"], [2, "pickUp"], [9, "confirm"],
 ];
 
-export function isTextEntryTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.matches("input, textarea, select, button") || target.isContentEditable);
+export function hasNativeKeyboardAction(event: KeyboardEvent): boolean {
+  const target = event.target;
+  return target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable
+    || (event.code === "Enter" && target.matches("button, summary")));
 }
 
 export function movementFromKeys(
@@ -53,7 +55,7 @@ export class InputManager {
   }
 
   private readonly down = (event: KeyboardEvent): void => {
-    if (!this.active || isTextEntryTarget(event.target)) return;
+    if (!this.active || hasNativeKeyboardAction(event)) return;
     const code = event.code;
     const action1 = ACTIONS[0]?.[code];
     const action2 = this.coOp ? ACTIONS[1]?.[code] : undefined;

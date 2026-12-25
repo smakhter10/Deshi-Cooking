@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { gridToWorld, TILE_SIZE } from "../core/coords";
 import type { GridState } from "../core/types";
+import { MUD_PATCH_DEPTH, MUD_PATCH_WIDTH, muddyEntranceTexture, packedEarthTexture } from "./groundArt";
 import { box, cylinder, disposeGeometries, lambert, sphere } from "./meshKit";
 import { PALETTE } from "./palette";
 import { batchStaticMeshes } from "./staticMeshes";
@@ -8,7 +9,6 @@ import { grassSurface } from "./scenery";
 import type { StallAssets } from "./stallAssets";
 
 const GROUND_Y = -0.38;
-const FLOOR_THICKNESS = 0.09;
 // Low parapet walls: tall enough to frame the room, low enough that the player
 // and furniture stay readable when standing next to the front walls in iso view.
 const WALL_HEIGHT = 0.46;
@@ -31,6 +31,8 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
 
   const halfWidth = (grid.width * TILE_SIZE) / 2;
   const halfDepth = (grid.height * TILE_SIZE) / 2;
+  const entrance = grid.tiles.flat().find(tile => tile.type === "entrance");
+  const entranceWorld = entrance && gridToWorld(entrance.position, grid);
 
   // --- Backdrop: grass ground and the dusty roadside in front of the tong. ---
   const turf = grassSurface();
@@ -48,7 +50,7 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
   group.add(box(20, 0.065, 0.12, PALETTE.roadEdge, { position: [0, GROUND_Y + 0.032, roadCenterZ - 0.86], castShadow: false }));
   group.add(box(20, 0.065, 0.12, PALETTE.roadEdge, { position: [0, GROUND_Y + 0.032, roadCenterZ + 0.86], castShadow: false }));
 
-  // Raised plinth underneath the tile floor.
+  // Raised plinth underneath the packed-earth floor.
   group.add(
     box(grid.width + 0.5, 0.36, grid.height + 0.5, PALETTE.floorBase, {
       position: [0, GROUND_Y + 0.18, 0],
@@ -56,8 +58,30 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
     }),
   );
 
-  // --- Tiles: floors, entrance mat and boundary walls come straight from grid data. ---
-  let entranceWorld: { x: number; z: number } | null = null;
+  const earth = packedEarthTexture(halfWidth * 2, halfDepth * 2, entranceWorld?.x ?? 0);
+  const earthMaterial = new THREE.MeshLambertMaterial({ map: earth });
+  ownedTextures.push(earth);
+  ownedMaterials.push(earthMaterial);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(halfWidth * 2, halfDepth * 2), earthMaterial);
+  floor.name = "packed-earth-floor";
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  if (entranceWorld) {
+    const mud = muddyEntranceTexture();
+    const mudMaterial = new THREE.MeshLambertMaterial({ map: mud, transparent: true, depthWrite: false });
+    ownedTextures.push(mud);
+    ownedMaterials.push(mudMaterial);
+    const approach = new THREE.Mesh(new THREE.PlaneGeometry(MUD_PATCH_WIDTH, MUD_PATCH_DEPTH), mudMaterial);
+    approach.name = "muddy-entrance";
+    approach.rotation.x = -Math.PI / 2;
+    approach.position.set(entranceWorld.x, GROUND_Y + 0.053, roadCenterZ);
+    approach.receiveShadow = true;
+    group.add(approach);
+  }
+
+  // --- Entrance mat and boundary walls follow the grid. ---
   for (let y = 0; y < grid.height; y++) {
     for (let x = 0; x < grid.width; x++) {
       const tile = grid.tiles[y]?.[x];
@@ -77,17 +101,7 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
         continue;
       }
 
-      const isEntrance = tile.type === "entrance";
-      const floorColor = isEntrance || (x + y) % 2 === 0 ? PALETTE.floorLight : PALETTE.floorDark;
-      group.add(
-        box(0.95, FLOOR_THICKNESS, 0.95, floorColor, {
-          position: [wx, -FLOOR_THICKNESS / 2, wz],
-          castShadow: false,
-        }),
-      );
-
-      if (isEntrance) {
-        entranceWorld = { x: wx, z: wz };
+      if (tile.type === "entrance") {
         // Striped doormat marks the single walkable doorway.
         group.add(box(0.62, 0.03, 0.52, PALETTE.teal, { position: [wx, 0.015, wz], castShadow: false }));
         group.add(box(0.46, 0.034, 0.36, PALETTE.cream, { position: [wx, 0.017, wz], castShadow: false }));
