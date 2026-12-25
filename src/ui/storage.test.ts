@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beginPractice, startService } from "../core/run";
+import { CONFIG, newDemo } from "../data/demo";
+import { clearCheckpoint, loadCheckpoint, saveCheckpoint } from "./storage";
+
+const values = new Map<string, string>();
+
+beforeEach(() => {
+  values.clear();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("run checkpoints", () => {
+  it("round-trips preparation and leaves live or practice changes out of the checkpoint", () => {
+    const initial = newDemo(15, true, false);
+    saveCheckpoint(initial);
+    const practice = beginPractice(initial, CONFIG)!;
+    practice.money = 999;
+    saveCheckpoint(practice);
+    expect(loadCheckpoint()).toEqual(initial);
+    startService(initial, CONFIG);
+    initial.money = 999;
+    saveCheckpoint(initial);
+    expect(loadCheckpoint()).toMatchObject({ phase: "preparation", money: 15, day: 1 });
+  });
+
+  it("restores a shop with purchases and clears a closed run", () => {
+    const run = newDemo(22, false, false);
+    run.phase = "shop";
+    run.shiftStart = { served: 2, misses: 1, revenue: 50 };
+    run.revenue = 100;
+    run.served = 4;
+    run.misses = 2;
+    run.offers = ["timer"];
+    run.upgrades = ["timer"];
+    run.money = 25;
+    saveCheckpoint(run);
+    expect(loadCheckpoint()).toEqual(run);
+    clearCheckpoint();
+    expect(loadCheckpoint()).toBeNull();
+  });
+
+  it("moves an old saved run to the tea map while keeping progression", () => {
+    const saved = newDemo(12, true, true);
+    saved.money = 80;
+    saved.day = 3;
+    saved.players[0]!.position = { x: 1, y: 2 };
+    values.set("deshi-tong.checkpoint", JSON.stringify({ version: 1, run: saved }));
+    const migrated = loadCheckpoint();
+    expect(migrated).toMatchObject({ money: 80, day: 3, relaxed: true, players: [{ position: { x: 5, y: 6 } }, { id: "player-2" }] });
+    expect(migrated?.grid.objects["trash-1"]).toBeDefined();
+  });
+
+  it("upgrades the saved glass station without moving it or the glasses", () => {
+    const saved = newDemo(12, false, false);
+    const station = saved.grid.objects["tea-counter-1"]!;
+    station.type = "tea_counter";
+    saveCheckpoint(saved);
+    const resumed = loadCheckpoint()!;
+    expect(resumed.grid.objects[station.id]).toEqual({ ...station, type: "cup_holder" });
+    expect(resumed.items).toEqual(saved.items);
+  });
+
+  it("ignores malformed saves and incompatible schema versions", () => {
+    values.set("deshi-tong.checkpoint", "{");
+    expect(loadCheckpoint()).toBeNull();
+    values.set("deshi-tong.checkpoint", JSON.stringify({ version: 3, run: newDemo(1, false, false) }));
+    expect(loadCheckpoint()).toBeNull();
+  });
+});
+

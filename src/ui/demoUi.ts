@@ -1,0 +1,318 @@
+import { BLUEPRINTS, MODIFIERS, canCallCustomer, type BlueprintId, type ModifierId, type RunState } from "../core/run";
+import { isCustomerSeated } from "../core/service";
+import type { ItemContentType } from "../core/types";
+import { foodArt, portraitArt } from "../data/art";
+import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
+
+export interface Settings {
+  volume: number;
+  relaxed: boolean;
+  quality: "high" | "low";
+  motion: boolean;
+  uniform: "classic" | "indigo";
+}
+
+export interface Records {
+  day: number;
+  served: number;
+  reputation: number;
+}
+
+export interface PlayerHud {
+  carried: string;
+  actions: { key: string; label: string }[];
+  food?: ItemContentType;
+}
+
+export type Screen = "title" | "game" | "pause" | "settings" | "guide" | "shop" | "results";
+
+export interface UiActions {
+  start(coOp: boolean): void;
+  screen(screen: Screen): void;
+  back(): void;
+  service(): void;
+  practice(withPair: boolean): void;
+  ringBell(): void;
+  nextDay(): void;
+  purchase(id: BlueprintId): void;
+  modifier(id: ModifierId): void;
+  setting<K extends keyof Settings>(key: K, value: Settings[K]): void;
+  layout(): void;
+  fullscreen(): void;
+  control(code: string, down: boolean): void;
+}
+
+const CONTROL_KEYS = [
+  ["KeyW", "↑"], ["KeyA", "←"], ["KeyS", "↓"], ["KeyD", "→"],
+  ["KeyF", "Pick / Place"], ["KeyE", "Use"],
+];
+
+function get<T extends HTMLElement = HTMLElement>(root: ParentNode, selector: string): T {
+  const node = root.querySelector<T>(selector);
+  if (!node) throw new Error("Missing interface element " + selector);
+  return node;
+}
+
+function content(node: HTMLElement, markup: string): void {
+  if (node.dataset.content === markup) return;
+  node.dataset.content = markup;
+  node.innerHTML = markup;
+}
+
+export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Settings, records: Records) {
+  root.innerHTML = [
+    '<div class="menu-outline"></div>',
+    '<header class="site-head"><div class="brand"><span class="brand-mark" aria-hidden="true">♨</span><span>DESHI COOKING</span></div><button class="quiet" data-screen="settings">Settings <span aria-hidden="true">↗</span></button></header>',
+    '<section class="title-view" aria-labelledby="game-title">',
+    '<div class="title-copy"><p class="bangla" lang="bn">দেশি রান্না</p><h1 id="game-title">Deshi<br><em>Cooking</em></h1>',
+    '<p class="tagline">Run a Bangladeshi roadside tea stall. Brew cha, feed the rush, and keep the tong open another day.</p>',
+    '<div class="title-actions"><button class="primary" data-start="solo">Play solo <span aria-hidden="true">→</span></button>',
+    '<button class="secondary" data-start="coop">Local co-op <span aria-hidden="true">↗</span></button></div>',
+    '<button class="text-button" data-screen="guide">How to play <span aria-hidden="true">↗</span></button><button class="text-button resume-link" data-screen="game" hidden>Continue run →</button></div>',
+    '<div class="title-caption"><span>THE ROADSIDE TONG</span><span data-record></span></div></section>',
+    '<section class="play-view" aria-label="Game information" hidden>',
+    '<header class="run-head"><div class="brand"><span class="brand-mark" aria-hidden="true">♨</span><span>DESHI COOKING</span></div>',
+    '<div class="run-stats" data-stats></div><button class="quiet" data-screen="pause">Pause <kbd>Esc</kbd></button></header>',
+    '<aside class="orders"><h2>Orders</h2><div data-orders></div></aside>',
+    '<details class="recipe-panel" open><summary>Recipes</summary><div data-recipes></div></details>',
+    '<div class="station-state"><span data-cooking></span></div>',
+    '<div class="phase-controls" data-phase></div><p class="notice" data-notice role="status" hidden></p>',
+    '<div class="hands" data-hands></div>',
+    '<div class="touch"><div class="touch-move">' + CONTROL_KEYS.slice(0, 4).map(([key, label]) => '<button aria-label="Move ' + label + '" data-control="' + key + '">' + label + '</button>').join("") + '</div>',
+    '<div class="touch-actions">' + CONTROL_KEYS.slice(4).map(([key, label]) => '<button data-control="' + key + '">' + label + '</button>').join("") + '</div></div>',
+    '</section><div class="scrim" hidden><section class="dialog" role="dialog" aria-modal="true" aria-label="Deshi Cooking"></section></div>',
+  ].join("");
+
+  const header = get(root, ".site-head");
+  const title = get(root, ".title-view");
+  const play = get(root, ".play-view");
+  const scrim = get(root, ".scrim");
+  const dialog = get(root, ".dialog");
+  const status = get(root, "[data-notice]");
+  const stats = get(root, "[data-stats]");
+  const orders = get(root, "[data-orders]");
+  const recipes = get(root, "[data-recipes]");
+  if (window.matchMedia("(max-width: 780px)").matches) get<HTMLDetailsElement>(root, ".recipe-panel").open = false;
+  const phase = get(root, "[data-phase]");
+  const hand = get(root, "[data-hands]");
+  const cooking = get(root, "[data-cooking]");
+  const record = get(root, "[data-record]");
+  let screen: Screen = "title";
+  let previousFocus: HTMLElement | null = null;
+
+  const onClick = (event: MouseEvent) => {
+    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("button") : null;
+    if (!button || button.disabled) return;
+    const data = button.dataset;
+    if (data.start) actions.start(data.start === "coop");
+    if (data.screen) actions.screen(data.screen as Screen);
+    if (data.back !== undefined) actions.back();
+    if (data.open !== undefined) actions.service();
+    if (data.practice !== undefined) actions.practice(data.practice === "pair");
+    if (data.bell !== undefined) actions.ringBell();
+    if (data.next !== undefined) actions.nextDay();
+    if (data.buy) actions.purchase(data.buy as BlueprintId);
+    if (data.modifier) actions.modifier(data.modifier as ModifierId);
+    if (data.layout !== undefined) actions.layout();
+    if (data.fullscreen !== undefined) actions.fullscreen();
+    if (!scrim.contains(button)) button.blur();
+  };
+
+  const onInput = (event: Event) => {
+    if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
+    const input = event.target;
+    if (input instanceof HTMLSelectElement && input.name === "quality") actions.setting("quality", input.value === "low" ? "low" : "high");
+    if (input instanceof HTMLSelectElement && input.name === "uniform") actions.setting("uniform", input.value === "indigo" ? "indigo" : "classic");
+    if (!(input instanceof HTMLInputElement)) return;
+    if (input.name === "volume") {
+      actions.setting("volume", Number(input.value));
+      get(dialog, "output").textContent = input.value + "%";
+    }
+    if (input.name === "motion" || input.name === "relaxed") actions.setting(input.name, input.checked);
+  };
+
+  root.addEventListener("click", onClick);
+  root.addEventListener("input", onInput);
+  const touchBindings: (() => void)[] = [];
+  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-control]")) {
+    const code = button.dataset.control;
+    if (!code) continue;
+    const down = (event: PointerEvent) => {
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      actions.control(code, true);
+    };
+    const up = () => actions.control(code, false);
+    button.addEventListener("pointerdown", down);
+    button.addEventListener("lostpointercapture", up);
+    touchBindings.push(() => {
+      button.removeEventListener("pointerdown", down);
+      button.removeEventListener("lostpointercapture", up);
+    });
+  }
+
+  const trapFocus = (event: KeyboardEvent) => {
+    if (event.key !== "Tab" || scrim.hidden) return;
+    const focusable = [...dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input, select")];
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  };
+  root.addEventListener("keydown", trapFocus);
+
+  function updateRecords(): void {
+    record.textContent = records.day ? "BEST DAY " + records.day + " · REP " + records.reputation : "";
+  }
+
+  function renderModal(state: RunState): void {
+    if (screen === "settings") {
+      content(dialog, [
+        '<h2>Settings</h2>',
+        '<label class="setting">Sound effects <output>' + settings.volume + '%</output><input name="volume" type="range" min="0" max="100" value="' + settings.volume + '"></label>',
+        '<label class="setting">Graphics <select name="quality"><option value="high"' + (settings.quality === "high" ? " selected" : "") + '>High</option><option value="low"' + (settings.quality === "low" ? " selected" : "") + '>Low</option></select></label>',
+        '<label class="setting">Staff apron <select name="uniform"><option value="classic">Classic</option><option value="indigo"' + (settings.uniform === "indigo" ? " selected" : "") + (records.reputation < 6 ? ' disabled>Indigo · 6 reputation' : '>Indigo') + '</option></select></label>',
+        '<label class="setting">Reduced motion <input type="checkbox" name="motion"' + (settings.motion ? " checked" : "") + '></label>',
+        '<label class="setting"><span>Relaxed service<small>More patient customers on your next run</small></span><input type="checkbox" name="relaxed"' + (settings.relaxed ? " checked" : "") + '></label>',
+        '<div class="dialog-actions"><button class="primary" data-back>Done</button><button class="secondary" data-fullscreen>Toggle fullscreen</button></div>',
+      ].join(""));
+    } else if (screen === "guide") {
+      content(dialog, [
+        '<h2>Run the tong</h2><ol class="guide-list">',
+        '<li><b>Grab ingredients.</b> Face a pictured bin and press <kbd>F</kbd>. Face the recipe’s vessel and press <kbd>F</kbd> again to add it.</li>',
+        '<li><b>Prep.</b> Use an empty counter to stage ingredients or assemble the batch in the pot. Items stay on work surfaces. Press <kbd>E</kbd> at the trash bin to discard scraps.</li>',
+        '<li><b>Cook.</b> Press <kbd>E</kbd> at the loaded stove. Grab a clean glass from the holder and press <kbd>E</kbd> beside the finished pot to fill it.</li>',
+        '<li><b>Serve.</b> Match the picture above a customer. Hold the dish, face their table and press <kbd>E</kbd>.</li>',
+        '<li><b>Wash.</b> Put a dirty glass in the sink with <kbd>F</kbd>, press <kbd>E</kbd> to start, then hold <kbd>F</kbd> until the bar is full. Press <kbd>F</kbd> again to pick up the glass and return it to the cup holder. The sink clears burnt pots too.</li>',
+        '<li><b>Practice before opening.</b> Try the current menu with one guest or two at a shared table. Ring the service bell for the next round.</li>',
+        '<li><b>Arrange before opening.</b> Turn on Arrange Stall. Use <kbd>F</kbd> to lift and place furniture. Green means the spot is valid. <kbd>E</kbd> cancels the move.</li>',
+        '</ol><details><summary>Controls</summary><p><b>P1</b> WASD · F pick / place · E use</p>',
+        '<p><b>P2</b> Arrow keys · K pick / place · J use</p>',
+        '<p><b>Gamepad</b> Stick/D-pad · West pick / place · South use · Start opens service</p></details>',
+        '<button class="primary" data-back>Back</button>',
+      ].join(""));
+    } else if (screen === "pause") {
+      content(dialog, '<h2>Paused</h2><div class="dialog-actions"><button class="primary" data-back>Resume</button><button class="secondary" data-screen="settings">Settings</button><button class="secondary" data-screen="guide">How to play</button><button class="text-button" data-screen="title">Main menu</button></div>');
+    } else if (screen === "results") {
+      content(dialog, '<h2>Closing time</h2><p>Three customers left without their orders.</p><div class="result-stats">'
+        + '<span><b>' + state.day + '</b> Day reached</span><span><b>' + state.served + '</b> Served</span>'
+        + '<span><b>৳' + state.revenue + '</b> Earned</span></div><p>Reputation ' + records.reputation + ' · Serve six customers to unlock the indigo apron.</p><div class="dialog-actions">'
+        + '<button class="primary" data-start="' + (state.players.length > 1 ? "coop" : "solo") + '">New run</button><button class="secondary" data-screen="title">Main menu</button></div>');
+    } else if (screen === "shop") {
+      const cards = state.offers.map(id => {
+        const card = BLUEPRINTS.find(candidate => candidate.id === id)!;
+        const purchased = state.upgrades.includes(id);
+        const affordable = state.money >= card.price;
+        return '<article class="shop-card"><small>' + card.category + '</small><h3>' + card.name + '</h3><p>' + card.description
+          + '</p><button class="secondary" data-buy="' + card.id + '"' + (purchased || !affordable ? " disabled" : "") + '>'
+          + (purchased ? "Purchased" : "৳" + card.price + (affordable ? "" : " · Short on cash")) + '</button></article>';
+      }).join("");
+      const modifiers = state.modifierOffers.map(id => {
+        const card = MODIFIERS.find(candidate => candidate.id === id)!;
+        return '<button class="modifier" data-modifier="' + id + '"><b>' + card.name + '</b><span>' + card.description + '</span></button>';
+      }).join("");
+      const shift = state.shiftStart;
+      const recap = shift ? '<div class="result-stats" aria-label="Shift results">'
+        + '<span><b>' + (state.served - shift.served) + '</b> Orders served</span>'
+        + '<span><b>' + (state.misses - shift.misses) + '</b> Orders missed</span>'
+        + '<span><b>৳' + (state.revenue - shift.revenue) + '</b> Earned this shift</span></div>' : "";
+      content(dialog, '<div class="shop-heading"><div><p>DAY ' + state.day + ' COMPLETE</p><h2>Blueprint shop</h2></div><b>৳' + state.money + '</b></div>'
+        + recap + '<div class="shop-grid">' + (cards || '<p>All available blueprints are installed.</p>') + '</div>'
+        + (modifiers ? '<h3>Choose a condition for the next service</h3><div class="modifier-grid">' + modifiers + '</div>' : '')
+        + '<div class="dialog-actions"><button class="primary" data-next' + (modifiers ? " disabled" : "") + '>Prepare day ' + (state.day + 1) + ' <span aria-hidden="true">→</span></button><button class="text-button" data-screen="title">Main menu</button></div>');
+    }
+  }
+
+  function updateHud(state: RunState, players: PlayerHud[], cook: string, arranging: boolean): void {
+    content(stats, '<span class="stat"><small>Day</small><b>' + state.day + '</b></span><span class="stat"><small>Taka</small><b>৳' + state.money
+      + '</b></span><span class="stat"><small>Missed</small><b>' + state.misses + '/3</b></span><span class="phase-chip">'
+      + (state.practice ? "Practice" : state.phase === "preparation" ? "Preparation" : state.phase === "service" ? "Service" : state.phase === "shop" ? "Shop" : "Closed") + '</span>');
+    const seated = state.customers.filter(isCustomerSeated);
+    const queue = state.customers.filter(customer => customer.status === "waiting" || customer.status === "walking").length;
+    content(orders, seated.map(customer => {
+      const patience = Math.ceil(Math.max(0, customer.patience));
+      const percent = Math.round(patience / customer.maxPatience * 100);
+      const isDrink = CONFIG.recipes.find(recipe => recipe.resultDish === customer.dish)?.servingContainer === "cup";
+      const orderStatus = customer.status === "served" ? "Waiting for partner"
+        : customer.status === "eating" ? (isDrink ? "Drinking" : "Eating") : state.practice ? "" : patience + "s";
+      return '<article class="order-card"><div><img class="guest-portrait" src="' + portraitArt(customer.id, false) + '" alt=""><img class="food-icon" src="' + foodArt(customer.dish)
+        + '" alt=""><span><b>' + ITEMS.dishes[customer.dish].label + '</b></span>'
+        + '<span class="order-time">' + orderStatus + '</span></div>'
+        + (customer.status === "ordering" && !state.practice ? '<div class="patience" style="--patience:' + Math.min(100, percent) + '%" data-low="' + (percent < 22) + '"><i></i></div>' : '')
+        + '</article>';
+    }).join("") + (queue ? '<p class="minor">' + queue + ' arriving / waiting</p>' : "")
+      + (seated.length === 0 && queue === 0 ? '<p class="minor">' + (state.phase === "preparation" ? "Open service when ready." : "Waiting for customers.") + '</p>' : "")
+      + (state.phase === "service" && !state.practice
+        ? '<p class="minor">Arrivals ' + state.arrived + ' / ' + state.schedule.length
+          + (state.schedule[state.arrived] ? ' · Next in ' + Math.max(0, Math.ceil(state.schedule[state.arrived]!.at - state.elapsed)) + 's' : '') + '</p>'
+        : ""));
+    content(recipes, CONFIG.recipes.map(recipe => {
+      const unlocked = (recipe.unlockDay ?? 1) <= state.day;
+      return '<div class="recipe-row" data-locked="' + !unlocked + '"><img class="food-icon" src="' + foodArt(recipe.resultDish)
+        + '" alt=""><div><b>' + recipe.name + '</b><small>' + (unlocked ? RECIPE_STATIONS[recipe.resultDish] : "Day " + recipe.unlockDay)
+        + '</small>' + (unlocked ? '<div class="ingredient-icons">' + recipe.requiredIngredients.map(ingredient =>
+          '<img src="' + foodArt(ingredient) + '" alt="' + ITEMS.ingredients[ingredient].label + '" title="' + ITEMS.ingredients[ingredient].label + '">').join("") + '</div>' : "") + '</div></div>';
+    }).join(""));
+    content(phase, state.phase === "preparation"
+      ? '<button class="secondary" data-layout aria-pressed="' + arranging + '">' + (arranging ? "Done arranging" : "Arrange stall") + '</button>'
+        + (!arranging ? '<button class="secondary" data-practice>Practice</button><button class="secondary" data-practice="pair">Practice for two</button><button class="primary" data-open>Open service <kbd>Enter</kbd></button>' : '')
+      : (state.practice ? '<button class="secondary" data-practice>End practice</button>' : '')
+        + (canCallCustomer(state) ? '<button class="secondary" data-bell>' + (state.practiceTableId ? "Call next pair" : "Call next customer") + '</button>' : ""));
+    content(hand, players.map((player, index) => '<div class="hand"><img class="staff-portrait" src="' + portraitArt(index, true) + '" alt=""><section><small>'
+      + (players.length > 1 ? "P" + (index + 1) + " · " : "") + "HOLDING</small><b>" + (player.food
+        ? '<img class="held-icon" src="' + foodArt(player.food) + '" alt="">' : "") + player.carried
+      + '</b><div>' + (player.actions.length > 0 ? player.actions.map(action => '<span><kbd>' + action.key + '</kbd> ' + action.label + '</span>').join("")
+        : '<span><kbd>' + (index === 0 ? "F" : "K") + '</kbd> Pick / Place</span><span><kbd>' + (index === 0 ? "E" : "J") + '</kbd> Use</span>')
+      + '</div></section></div>').join(""));
+    cooking.textContent = cook;
+    cooking.hidden = cook.length === 0;
+  }
+
+  function show(next: Screen, basedOnTitle: boolean, state: RunState, started: boolean): void {
+    const wasModal = !scrim.hidden;
+    const isModal = next !== "title" && next !== "game";
+    if (!wasModal && isModal && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement;
+    screen = next;
+    root.dataset.title = String(basedOnTitle);
+    root.dataset.screen = next;
+    header.hidden = !basedOnTitle;
+    title.hidden = !basedOnTitle;
+    play.hidden = basedOnTitle;
+    scrim.hidden = !isModal;
+    header.inert = isModal;
+    title.inert = isModal;
+    play.inert = isModal;
+    if (isModal) {
+      renderModal(state);
+      dialog.querySelector<HTMLElement>("button:not(:disabled), input")?.focus();
+    } else if (wasModal && previousFocus?.isConnected) {
+      previousFocus.focus();
+    }
+    const resumable = started && state.phase !== "game_over";
+    get(title, ".resume-link").hidden = !resumable;
+    get(title, "[data-start=solo]").firstChild!.textContent = resumable ? "New solo run " : "Play solo ";
+    get(title, "[data-start=coop]").firstChild!.textContent = resumable ? "New co-op run " : "Local co-op ";
+    updateRecords();
+  }
+
+  return {
+    show, renderModal, updateHud,
+    message(message: string): void {
+      if (status.textContent !== message) status.textContent = message;
+      status.hidden = message.length === 0;
+    },
+    dispose(): void {
+      touchBindings.forEach(dispose => dispose());
+      root.removeEventListener("click", onClick);
+      root.removeEventListener("input", onInput);
+      root.removeEventListener("keydown", trapFocus);
+      root.replaceChildren();
+    },
+  };
+}
+
