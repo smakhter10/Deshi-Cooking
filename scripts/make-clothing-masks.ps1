@@ -24,7 +24,7 @@ function Get-GarmentWeight([Drawing.Color]$pixel, [bool]$sageApron) {
 }
 
 $frames = Get-ChildItem -LiteralPath $actorFolder -Filter '*.png' | Where-Object {
-    $_.BaseName -match '^(ratan|mili|guest-ochre)-(seated|(front|rear)-(idle|carry|carry-step|stride-a|passing|stride-b))$'
+    $_.BaseName -match '^(ratan|mili|guest-ochre)-(seated|(front|rear|straight-front|profile|straight-rear)-(idle|carry|carry-step|stride-a|passing|stride-b))$'
 }
 foreach ($frame in $frames) {
     $sprite = [Drawing.Bitmap]::new($frame.FullName)

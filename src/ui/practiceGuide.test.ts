@@ -22,9 +22,8 @@ it("follows the served glass through washing and completes only after it returns
   cup.dirty = true;
   expect(hint(state)).toContain("from the table");
   cup.location = { type: "object", objectId: "wash-station-1" };
-  expect(hint(state)).toContain("start washing");
-  state.washing = { sinkId: "wash-station-1", glassId: cup.id, elapsed: 1 };
   expect(hint(state)).toContain("Hold Pick / Place");
+  state.washing = { sinkId: "wash-station-1", dishwareId: cup.id, elapsed: 1 };
   delete state.washing;
   delete cup.dirty;
   expect(hint(state)).toContain("return it to the holder");

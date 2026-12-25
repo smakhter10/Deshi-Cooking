@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CONFIG, SUPPLY_ORDER, newDemo } from "../data/demo";
 import { createContainerItem, getContainerContents, getItem, getItemsOnObject } from "./items";
 import { neighbors, routeMap, tileKey } from "./navigation";
+import { moveObject } from "./placement";
 import { beginPractice, buyBlueprint, callCustomer, chooseModifier, menuFor, nextDay, canReposition, reposition, startService, updateRun, type RunState } from "./run";
 import { entranceOf, findSeats } from "./service";
 import type { Direction, PlayerInput } from "./types";
@@ -75,15 +76,15 @@ describe("playable demo", () => {
     action(run, 1, 4, "up", "pickUp");
     expect(run.players[0]?.heldItemId).toBe(usedCup!.id);
     action(run, 3, 4, "up", "pickUp");
+    expect(run.players[0]?.heldItemId).toBe(usedCup!.id);
+    action(run, 3, 4, "up", "interact");
     expect(run.players[0]?.heldItemId).toBeNull();
     expect(getItem(run, usedCup!.id)).toMatchObject({ dirty: true, inUse: true });
+    expect(run.washing).toMatchObject({ dishwareId: usedCup!.id, elapsed: 0 });
     const heldPick: PlayerInput = {
       playerId: run.players[0]!.id, moveX: 0, moveY: 0, interact: false, pickUp: false,
       pickUpHeld: true, load: false, unload: false, drop: false, confirm: false,
     };
-    tick(run, 1, [heldPick]);
-    expect(run.washing).toBeUndefined();
-    action(run, 3, 4, "up", "interact");
     tick(run, 1);
     expect(run.washing?.elapsed).toBe(0);
     action(run, 3, 4, "up", "pickUp");
@@ -119,8 +120,39 @@ describe("playable demo", () => {
     const remaining = run.money;
     expect(buyBlueprint(run, offer)).toBe(false);
     expect(run.money).toBe(remaining);
-    expect(nextDay(run)).toBe(true);
-    expect(run).toMatchObject({ day: 2, phase: "preparation", offers: [] });
+    const holder = run.grid.objects["tea-counter-1"]!;
+    // Keep the player's furniture arrangement while restocking by station ID.
+    expect(moveObject(run.grid, holder.id, { x: 1, y: 2 }).valid).toBe(true);
+    expect(getItemsOnObject(run, second.customer.tableId!)).toHaveLength(1);
+    expect(nextDay(run, CONFIG)).toBe(true);
+    expect(run).toMatchObject({ day: 2, phase: "preparation", offers: [], money: remaining, served: 2, upgrades: [offer] });
+    expect(getItemsOnObject(run, second.customer.tableId!)).toHaveLength(0);
+    expect(getItemsOnObject(run, holder.id)).toMatchObject([
+      { id: "cup-1", type: "cup" }, { id: "cup-2", type: "cup" },
+    ]);
+    expect(run.items).toEqual(CONFIG.startingItems());
+    expect(run.grid.objects[holder.id]?.position).toEqual({ x: 1, y: 2 });
+  });
+
+  it("puts a plate in the sink with Use, then washes it only while Pick / Place is held", () => {
+    const run = newDemo(98, false, false);
+    const player = run.players[0]!;
+    const plate = createContainerItem("wash-plate", "plate", { type: "player", playerId: player.id });
+    plate.dirty = true;
+    player.heldItemId = plate.id;
+    run.items.push(plate);
+    action(run, 3, 4, "up", "interact");
+    expect(plate.location).toEqual({ type: "object", objectId: "wash-station-1" });
+    tick(run, 5);
+    expect(plate.dirty).toBe(true);
+    expect(run.washing?.elapsed).toBe(0);
+    const hold: PlayerInput = { playerId: player.id, moveX: 0, moveY: 0, pickUp: false,
+      pickUpHeld: true, interact: false, drop: false, load: false, unload: false, confirm: false };
+    tick(run, 3.1, [hold]);
+    expect(plate).not.toHaveProperty("dirty");
+    expect(run.washing).toBeUndefined();
+    action(run, 3, 4, "up", "pickUp");
+    expect(player.heldItemId).toBe(plate.id);
   });
 
   it("keeps only tea equipment and empty prep counters even on later days", () => {
@@ -234,11 +266,11 @@ describe("playable demo", () => {
     tick(run, DT);
     expect(run.modifierOffers).toHaveLength(2);
     expect(buyBlueprint(run, run.offers[0]!)).toBe(false);
-    expect(nextDay(run)).toBe(false);
+    expect(nextDay(run, CONFIG)).toBe(false);
     const chosen = run.modifierOffers[0]!;
     chooseModifier(run, chosen);
     expect(run.modifiers).toEqual([chosen]);
-    expect(nextDay(run)).toBe(true);
+    expect(nextDay(run, CONFIG)).toBe(true);
   });
 
   it("keeps co-op hands independent and restricts layout edits to preparation", () => {

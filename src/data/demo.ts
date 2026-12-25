@@ -56,7 +56,7 @@ export const SURFACES: Readonly<Record<string, SurfaceDefinition>> = {
   cup_holder: { capacity: 3, slots: [
     { x: -0.25, y: 0.70, z: 0.10 }, { x: 0, y: 0.70, z: 0.10 }, { x: 0.25, y: 0.70, z: 0.10 },
   ] },
-  wash_station: { capacity: 1, slots: [{ x: -0.13, y: 0.67, z: 0.08 }] },
+  wash_station: { capacity: 1, slots: [{ x: 0.03, y: 0.491, z: 0.06 }] },
   prep_counter: { capacity: 1, slots: [{ x: 0, y: 0.67, z: 0.03 }] },
   dish_rack: { capacity: 2, slots: [{ x: -0.19, y: 0.67, z: 0.14 }, { x: 0.2, y: 0.67, z: 0.14 }] },
 };
@@ -75,7 +75,17 @@ export const INTERACTABLES: Readonly<Record<string, { label: string }>> = {
 
 export const SUPPLY_ORDER: readonly IngredientType[] = ["water", "tea_leaves", "milk", "sugar"];
 export const SUPPLIES: Readonly<Record<string, IngredientType>> = Object.fromEntries(SUPPLY_ORDER.map(type => ["bin-" + type, type]));
-export const CONFIG: RunConfig = { recipes: Object.values(TEA_RECIPES), processes: PROCESSES, items: ITEMS, surfaces: SURFACES, supplies: SUPPLIES };
+function startingItems() {
+  return [
+    createContainerItem("tea-pot", "cooking_pot", { type: "object", objectId: "stove-1" }),
+    createContainerItem("cup-1", "cup", { type: "object", objectId: "tea-counter-1" }),
+    createContainerItem("cup-2", "cup", { type: "object", objectId: "tea-counter-1" }),
+  ];
+}
+
+export const CONFIG: RunConfig = {
+  recipes: Object.values(TEA_RECIPES), processes: PROCESSES, items: ITEMS, surfaces: SURFACES, supplies: SUPPLIES, startingItems,
+};
 export const RECIPE_STATIONS = { lal_cha: "Stove", dudh_cha: "Stove", butter_bun: "Prep counter", singara: "Fryer" };
 
 export function newDemo(seed: number, coOp: boolean, relaxed: boolean) {
@@ -112,11 +122,7 @@ export function newDemo(seed: number, coOp: boolean, relaxed: boolean) {
   return createRun({
     grid, players,
     appliances: createPrototypeAppliances(grid, ["stove"], PROCESSES),
-    items: [
-      createContainerItem("tea-pot", "cooking_pot", { type: "object", objectId: "stove-1" }),
-      createContainerItem("cup-1", "cup", { type: "object", objectId: "tea-counter-1" }),
-      createContainerItem("cup-2", "cup", { type: "object", objectId: "tea-counter-1" }),
-    ],
+    items: startingItems(),
   }, seed, relaxed);
 }
 

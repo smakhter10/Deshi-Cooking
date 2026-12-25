@@ -261,12 +261,12 @@ async function bootstrap(): Promise<() => void> {
     },
     back, service, layout, practice, ringBell, setting: setSetting,
     nextDay() {
-      if (!nextDay(state)) return;
+      if (!nextDay(state, CONFIG)) return;
       saveCheckpoint(state);
       disposeViews();
       views = createViews();
       const newDish = CONFIG.recipes.find(recipe => recipe.unlockDay === state.day);
-      notify(newDish ? newDish.name + " added to the kitchen menu" : "Set up your stall for day " + state.day);
+      notify(newDish ? newDish.name + " added to the kitchen menu" : "Day " + state.day + " · The stall is clean and restocked");
       show("game");
     },
     purchase(id) {

@@ -8,8 +8,8 @@ const models: Readonly<Record<string, string>> = {
   tea_counter: "Worktop",
   dish_rack: "Worktop",
   cup_holder: "GlassRack",
-  stove: "ClayChula",
-  wash_station: "EnamelSink",
+  stove: "CountertopHob",
+  wash_station: "PorcelainSink",
   trash_bin: "WasteTin",
   table: "DiningTable",
 };

@@ -188,7 +188,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         '<li><b>Prep.</b> Use an empty counter to stage ingredients or assemble the batch in the pot. Items stay on work surfaces. Press <kbd>E</kbd> at the trash bin to discard scraps.</li>',
         '<li><b>Cook.</b> Press <kbd>E</kbd> at the loaded stove. Grab a clean glass from the holder and press <kbd>E</kbd> beside the finished pot to fill it.</li>',
         '<li><b>Serve.</b> Match the picture above a customer. Hold the dish, face their table and press <kbd>E</kbd>.</li>',
-        '<li><b>Wash.</b> Put a dirty glass in the sink with <kbd>F</kbd>, press <kbd>E</kbd> to start, then hold <kbd>F</kbd> until the bar is full. Press <kbd>F</kbd> again to pick up the glass and return it to the cup holder. The sink clears burnt pots too.</li>',
+        '<li><b>Wash.</b> Press <kbd>E</kbd> to put dirty dishware in the sink. Hold <kbd>F</kbd> until the bar is full, then press <kbd>F</kbd> to pick it up. The sink clears burnt pots too.</li>',
         '<li><b>Practice before opening.</b> Try the current menu with one guest or two at a shared table. Ring the service bell for the next round.</li>',
         '<li><b>Arrange before opening.</b> Turn on Arrange Stall. Use <kbd>F</kbd> to lift and place furniture. Green means the spot is valid. <kbd>E</kbd> cancels the move.</li>',
         '</ol><details><summary>Controls</summary><p><b>P1</b> WASD · F pick / place · E use</p>',

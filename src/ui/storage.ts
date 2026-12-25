@@ -43,6 +43,10 @@ export function loadCheckpoint(): RunState | null {
   if (version === 2) {
     const glassStation = saved.grid.objects["tea-counter-1"];
     if (glassStation?.type === "tea_counter") glassStation.type = "cup_holder";
+    const wash = saved.washing as (RunState["washing"] & { glassId?: string }) | undefined;
+    if (wash?.glassId && !wash.dishwareId) {
+      saved.washing = { sinkId: wash.sinkId, dishwareId: wash.glassId, elapsed: wash.elapsed };
+    }
     return saved;
   }
 

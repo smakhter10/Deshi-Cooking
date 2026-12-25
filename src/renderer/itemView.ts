@@ -53,8 +53,8 @@ function buildModel(item: ItemState, contents: readonly ItemContentType[]): THRE
   if (item.kind === "container") {
     const mesh = buildContainerModel(item.type, contents);
     if (item.dirty || item.burnt) {
-      const radius = item.type === "plate" ? 0.13 : 0.07;
-      const height = item.type === "plate" ? 0.05 : item.type === "cup" ? 0.114 : 0.26;
+      const radius = item.type === "plate" ? 0.13 : item.type === "cooking_pot" ? 0.116 : 0.07;
+      const height = item.type === "plate" ? 0.05 : item.type === "cup" ? 0.114 : item.type === "cooking_pot" ? 0.15 : 0.26;
       mesh.add(cylinder(radius, radius, 0.021, 9, item.burnt ? 0x241b1a : 0x995936, { position: [0, height, 0] }));
     }
     return mesh;

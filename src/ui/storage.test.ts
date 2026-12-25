@@ -67,6 +67,14 @@ describe("run checkpoints", () => {
     expect(resumed.items).toEqual(saved.items);
   });
 
+  it("loads saved sink progress from before plates used the same wash action", () => {
+    const saved = newDemo(12, false, false);
+    values.set("deshi-tong.checkpoint", JSON.stringify({
+      version: 2, run: { ...saved, washing: { sinkId: "wash-station-1", glassId: "cup-1", elapsed: 1.5 } },
+    }));
+    expect(loadCheckpoint()?.washing).toEqual({ sinkId: "wash-station-1", dishwareId: "cup-1", elapsed: 1.5 });
+  });
+
   it("ignores malformed saves and incompatible schema versions", () => {
     values.set("deshi-tong.checkpoint", "{");
     expect(loadCheckpoint()).toBeNull();

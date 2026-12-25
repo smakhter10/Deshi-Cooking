@@ -7,7 +7,15 @@ import { disposeGeometries, torus } from "./meshKit";
 
 const ANGLES: Record<Direction, number> = { down: 0, right: Math.PI / 2, up: Math.PI, left: -Math.PI / 2 };
 const CAMERA_HEADING = Math.PI / 4;
+const SPRITE_MIDPOINT = 0.475;
+const SPRITE_TOP = SPRITE_MIDPOINT + 0.5;
+const SPRITE_SIZE = 1.14;
+// Match the original standing artwork, measured in texels of a 256px frame.
+const COOK_HEIGHT = 235 / 256;
+const COOK_FOOT_ROW = 245 / 256;
 const WALK_SEQUENCE = ["stride-a", "passing", "stride-b", "passing"] as const;
+const COOK_VIEWS = ["straight-front", "front", "profile", "rear", "straight-rear", "rear", "profile", "front"] as const;
+const HEAD_ON_WALK = ["stride-a", "passing", "stride-b", "passing-return"] as const;
 
 export class CharacterSprite {
   readonly object = new THREE.Group();
@@ -39,7 +47,7 @@ export class CharacterSprite {
     this.spriteUp = up.clone().divideScalar(projectedUp);
 
     const plane = new THREE.PlaneGeometry(1, 1);
-    plane.translate(0, 0.475, 0);
+    plane.translate(0, SPRITE_MIDPOINT, 0);
     this.billboard = new THREE.Mesh(plane, this.material);
     this.billboard.name = "character-sprite";
     // Rotate only around world Y. A fully camera-facing plane leans back through
@@ -66,22 +74,39 @@ export class CharacterSprite {
     this.walkTime = moving ? this.walkTime + dt : 0;
     const viewAngle = angle - CAMERA_HEADING;
     const front = Math.cos(viewAngle) >= 0;
-    const side = Math.sin(viewAngle) >= 0 ? 1 : -1;
+    const cook = this.actor === "ratan" || this.actor === "mili";
+    const octant = (Math.round(viewAngle / CAMERA_HEADING) + 8) % 8;
+    const view = cook ? COOK_VIEWS[octant]! : front ? "front" : "rear";
+    const side = cook ? (octant > 4 ? -1 : 1) : Math.sin(viewAngle) >= 0 ? 1 : -1;
     const stepIndex = Math.floor(this.walkTime * 9) % WALK_SEQUENCE.length;
-    const stance = carrying ? (moving && stepIndex % 2 === 0 ? "carry-step" : "carry")
-      : moving ? WALK_SEQUENCE[stepIndex] : "idle";
-    const frame = seated ? "seated" : (front ? "front-" : "rear-") + stance;
+    const headOn = view === "straight-front" || view === "straight-rear";
+    const stance = carrying
+      ? (moving && stepIndex % 2 === 0 ? (headOn && stepIndex === 2 ? "carry-step-return" : "carry-step") : "carry")
+      : moving ? (headOn ? HEAD_ON_WALK[stepIndex] : WALK_SEQUENCE[stepIndex]) : "idle";
+    const frame = seated ? "seated" : view + "-" + stance;
     this.material.map = this.art.get(this.actor, frame);
+    this.material.alphaTest = this.art.alphaCutoff(this.actor, frame);
     this.updateClothing?.(frame);
-    const bob = moving ? Math.abs(Math.sin(this.walkTime * 14)) * 0.015 : 0;
-    this.billboard.position.set(0, 0.027 + bob, 0);
+    const bounds = this.art.bounds(this.actor, frame);
+    const frameScale = bounds ? COOK_HEIGHT / bounds.height : 1;
+    const verticalSize = this.spriteUp.y * SPRITE_SIZE;
+    // Scale about the drawn feet so every frame makes contact at the same projected height.
+    const groundOffset = bounds
+      ? verticalSize * (SPRITE_TOP - COOK_FOOT_ROW - (SPRITE_TOP - bounds.bottom) * frameScale)
+      : 0;
+    const bob = moving && !cook ? Math.abs(Math.sin(this.walkTime * 14)) * 0.015 : 0;
+    this.billboard.position.set(0, 0.027 + groundOffset + bob, 0);
     if (seated) this.billboard.position.addScaledVector(this.viewNormal, 0.32);
-    this.billboard.scale.set(side * 1.14, this.spriteUp.y * 1.14, 1);
+
+    this.billboard.scale.set(side * SPRITE_SIZE * frameScale, verticalSize * frameScale, 1);
     // Locate the drawn palms in the sprite plane, then move the 3D item in front of that plane.
+    const straightRear = view === "straight-rear";
+    const handX = view === "straight-front" || straightRear ? 0 : view === "profile" ? 0.23 : 0.20;
+    const handY = view === "profile" || straightRear ? 0.61 : front ? 0.56 : 0.68;
     this.heldAnchor.position.copy(this.billboard.position)
-      .addScaledVector(this.screenRight, side * 0.20)
-      .addScaledVector(this.spriteUp, front ? 0.56 : 0.68)
-      .addScaledVector(this.viewNormal, 0.10);
+      .addScaledVector(this.screenRight, side * handX * frameScale)
+      .addScaledVector(this.spriteUp, handY * frameScale)
+      .addScaledVector(this.viewNormal, straightRear ? -0.10 : 0.10);
     this.heldAnchor.rotation.y = angle;
   }
 

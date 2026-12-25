@@ -26,17 +26,25 @@ const m = {
   indigo: material("Indigo alpana panel", 0xffffff),
   redPanel: material("Vermilion alpana panel", 0xffffff),
   gamcha: material("Gamcha seat", 0xffffff),
-  clay: material("Burnished clay", 0xa44730),
-  clayRim: material("Chula rim", 0x743323),
+  hobCream: material("Buttercream hob cabinet", 0xeee4be),
+  hobDoor: material("Ivory hob door", 0xffefd2),
+  hobLine: material("Hob door grooves", 0xc9bc99),
+  hobTop: material("Terracotta worktop", 0x996344),
+  hobEnamel: material("Ivory burner enamel", 0xe3edf0, 0.10),
+  castIron: material("Dark cast iron", 0x393530, 0.15),
   charcoal: material("Charcoal", 0x382b2d),
   brass: material("Brasswork", 0xd6944f, 0.37),
   steel: material("Old zinc", 0xbbc4bd, 0.35),
-  basin: material("Blue enamel", 0x548d96, 0.1),
-  water: material("Basin water", 0x74aab0),
+  porcelain: material("Pale blue sink porcelain", 0xc9e2e7, 0.04),
+  porcelainRim: material("Pale ivory sink rim", 0xe7f0e9),
+  basin: material("Glazed aqua basin", 0xa6ccd0, 0.04),
+  tap: material("Satin blue-gray faucet", 0x79999e, 0.26),
   red: material("Vermilion lacquer", 0xa73336),
   blue: material("Cobalt lacquer", 0x306682),
 };
-m.clayRim.emissive.setHex(0x4c1708);
+m.porcelain.roughness = 0.38;
+m.basin.roughness = 0.32;
+m.tap.roughness = 0.43;
 
 function group(name, parent) {
   const root = new THREE.Group();
@@ -101,26 +109,91 @@ box(stock, m.brass, 0.18, 0.035, 0.022, 0, 0.29, 0.344);
 box(stock, m.wood, 0.72, 0.064, 0.72, 0, 0.405, 0);
 box(stock, m.edge, 0.63, 0.025, 0.63, 0, 0.449, 0);
 
-const stove = group("ClayChula");
-round(stove, m.clayRim, 0.37, 0.39, 0.06, 0, 0.03, 0);
-round(stove, m.clay, 0.34, 0.38, 0.47, 0, 0.281, 0);
-for (const y of [0.125, 0.196, 0.436]) {
-  ring(stove, m.clayRim, 0.366 - y * 0.065, 0.014, 0, y, 0);
+// Faceted octagonal profiles form the porcelain pedestal and tapered basin.
+function octagon(width, depth, corner) {
+  const x = width / 2, z = depth / 2;
+  return [[-x + corner, -z], [x - corner, -z], [x, -z + corner], [x, z - corner],
+    [x - corner, z], [-x + corner, z], [-x, z - corner], [-x, -z + corner]];
 }
-round(stove, m.charcoal, 0.34, 0.35, 0.038, 0, 0.536, 0);
-ring(stove, m.steel, 0.193, 0.023, 0, 0.55, 0);
-box(stove, m.clayRim, 0.215, 0.14, 0.047, 0, 0.18, 0.342);
-box(stove, m.charcoal, 0.167, 0.105, 0.033, 0, 0.18, 0.37);
-box(stove, m.brass, 0.126, 0.017, 0.03, 0, 0.145, 0.394);
 
-const sink = cabinet("EnamelSink", m.indigo, 0.64);
-box(sink, m.steel, 0.86, 0.025, 0.82, 0, 0.651, 0);
-box(sink, m.basin, 0.49, 0.021, 0.40, -0.13, 0.667, 0.08);
-box(sink, m.water, 0.40, 0.01, 0.31, -0.13, 0.672, 0.08);
-round(sink, m.brass, 0.033, 0.044, 0.29, -0.13, 0.80, -0.20);
-const spout = round(sink, m.brass, 0.025, 0.025, 0.19, -0.13, 0.93, -0.10);
-spout.rotation.x = Math.PI / 2;
-round(sink, m.brass, 0.031, 0.027, 0.071, -0.13, 0.904, -0.003);
+function loft(root, surfaces, profiles, x = 0, z = 0) {
+  const positions = [];
+  const geometry = new THREE.BufferGeometry();
+  const faces = [];
+  for (let row = 0; row < profiles.length; row++) {
+    const [y, width, depth, corner] = profiles[row];
+    for (const [px, pz] of octagon(width, depth, corner)) positions.push(px, y, pz);
+    if (row === 0) continue;
+    const from = (row - 1) * 8;
+    const first = faces.length;
+    for (let i = 0; i < 8; i++) {
+      const a = from + i, b = from + (i + 1) % 8;
+      faces.push(a, a + 8, b, b, a + 8, b + 8);
+    }
+    geometry.addGroup(first, faces.length - first, row - 1);
+  }
+  const final = (profiles.length - 1) * 8;
+  const capStart = faces.length;
+  for (let i = 1; i < 7; i++) faces.push(final, final + i + 1, final + i);
+  geometry.addGroup(capStart, faces.length - capStart, surfaces.length - 1);
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(faces);
+  const faceted = geometry.toNonIndexed();
+  faceted.computeVertexNormals();
+  geometry.dispose();
+  return mesh(root, faceted, surfaces, x, 0, z);
+}
+
+const stove = group("CountertopHob");
+box(stove, m.hobCream, 0.82, 0.44, 0.78, 0, 0.22, 0);
+box(stove, m.hobTop, 0.88, 0.054, 0.84, 0, 0.468, 0);
+box(stove, m.wood, 0.86, 0.012, 0.82, 0, 0.442, 0);
+for (const x of [-0.196, 0.196]) {
+  box(stove, m.hobLine, 0.365, 0.346, 0.02, x, 0.208, 0.395);
+  box(stove, m.hobDoor, 0.341, 0.32, 0.022, x, 0.208, 0.407);
+  for (const groove of [-0.115, -0.070, -0.025, 0.025, 0.070, 0.115]) {
+    box(stove, m.hobLine, 0.006, 0.252, 0.002, x + groove, 0.205, 0.419);
+  }
+  const knob = round(stove, m.brass, 0.036, 0.036, 0.028, x * 0.36, 0.27, 0.435, 8);
+  knob.rotation.x = Math.PI / 2;
+}
+round(stove, m.hobEnamel, 0.267, 0.251, 0.032, 0, 0.507, 0, 12);
+ring(stove, m.steel, 0.226, 0.007, 0, 0.524, 0);
+round(stove, m.castIron, 0.122, 0.134, 0.022, 0, 0.531, 0);
+round(stove, m.steel, 0.080, 0.082, 0.012, 0, 0.546, 0, 12);
+ring(stove, m.castIron, 0.166, 0.011, 0, 0.55, 0);
+for (let index = 0; index < 4; index++) {
+  const yaw = Math.PI / 4 + index * Math.PI / 2;
+  const arm = box(stove, m.castIron, 0.032, 0.028, 0.14,
+    Math.sin(yaw) * 0.159, 0.556, Math.cos(yaw) * 0.159);
+  arm.rotation.y = yaw;
+}
+
+const sink = group("PorcelainSink");
+loft(sink, [m.porcelain, m.porcelain, m.porcelain], [
+  [0, 0.47, 0.42, 0.074], [0.055, 0.52, 0.46, 0.077],
+  [0.14, 0.53, 0.46, 0.078], [0.46, 0.43, 0.40, 0.070],
+]);
+loft(sink, [m.porcelain, m.porcelain, m.porcelainRim, m.porcelainRim, m.basin, m.basin, m.basin], [
+  [0.422, 0.66, 0.57, 0.092], [0.47, 0.74, 0.65, 0.084],
+  [0.652, 0.86, 0.78, 0.076], [0.69, 0.88, 0.80, 0.076],
+  [0.69, 0.76, 0.67, 0.068], [0.63, 0.70, 0.61, 0.073],
+  [0.478, 0.50, 0.46, 0.082], [0.478, 0.46, 0.42, 0.078],
+]);
+round(sink, m.tap, 0.077, 0.076, 0.009, 0.03, 0.482, 0.06);
+round(sink, m.steel, 0.056, 0.056, 0.005, 0.03, 0.488, 0.06);
+for (const [x, z] of [[0, 0], [-0.022, 0], [0.022, 0], [0, -0.022], [0, 0.022]]) {
+  round(sink, m.charcoal, 0.007, 0.007, 0.002, 0.03 + x, 0.491, 0.06 + z, 7);
+}
+
+round(sink, m.tap, 0.069, 0.073, 0.04, 0.03, 0.697, -0.292);
+const faucet = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0.03, 0, -0.292), new THREE.Vector3(0.03, 0.20, -0.268),
+  new THREE.Vector3(0.03, 0.29, -0.14), new THREE.Vector3(0.03, 0.23, 0.019),
+  new THREE.Vector3(0.03, 0.17, 0.06),
+]);
+mesh(sink, new THREE.TubeGeometry(faucet, 14, 0.047, 8, false), m.tap, 0, 0.697, 0);
+round(sink, m.steel, 0.049, 0.043, 0.033, 0.03, 0.858, 0.060, 10);
 
 const trash = group("WasteTin");
 round(trash, m.steel, 0.258, 0.20, 0.45, 0, 0.227, 0);

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { getItem } from "../core/items";
 import type { RunState } from "../core/run";
 import type { ItemView } from "./itemView";
 
@@ -27,6 +28,13 @@ export function createServiceParticles() {
     group.add(particle);
     return particle;
   });
+  const waterMaterial = new THREE.MeshBasicMaterial({
+    color: 0xafe4f1, transparent: true, opacity: 0.58, depthWrite: false, toneMapped: false,
+  });
+  const waterFlow = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.032, 1, 8), waterMaterial);
+  waterFlow.name = "sink-faucet-flow";
+  waterFlow.visible = false;
+  group.add(waterFlow);
   const origin = new THREE.Vector3();
   let elapsed = 0;
 
@@ -58,7 +66,15 @@ export function createServiceParticles() {
       }
 
       const wash = state.washing;
-      if (wash?.active && items.positionOf(wash.glassId, origin)) {
+      waterFlow.visible = false;
+      if (wash?.active && items.positionOf(wash.dishwareId, origin)) {
+        // The porcelain tap outlet sits above the sink's dishware slot.
+        const outletY = 0.842;
+        const dishware = getItem(state, wash.dishwareId);
+        const landingY = origin.y + (dishware?.type === "cup" ? 0.101 : 0.036);
+        waterFlow.position.set(origin.x, (outletY + landingY) / 2, origin.z);
+        waterFlow.scale.y = outletY - landingY;
+        waterFlow.visible = true;
         for (let i = 0; i < 6; i++) {
           const drop = pool[cursor];
           if (!drop) break;
@@ -79,6 +95,8 @@ export function createServiceParticles() {
     },
     dispose(): void {
       for (const particle of pool) particle.material.dispose();
+      waterFlow.geometry.dispose();
+      waterMaterial.dispose();
       texture.dispose();
       group.removeFromParent();
     },

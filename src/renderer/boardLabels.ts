@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { gridToWorld } from "../core/coords";
 import { getPhaseDuration, getPhaseProgress, type CookingCatalog } from "../core/cooking";
 import { getContainerContents, getItemsOnObject } from "../core/items";
-import { glassNeedsWash, WASH_SECONDS, type RunState } from "../core/run";
+import { dishwareAtSink, dishwareNeedsWash, WASH_SECONDS, type RunState } from "../core/run";
 import type { Position } from "../core/types";
 import { foodArt } from "../data/art";
 import { ITEMS } from "../data/demo";
@@ -104,19 +104,18 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
 
       for (const object of Object.values(state.grid.objects)) {
         if (object.id === liftedObject || object.type !== "wash_station") continue;
-        const glass = getItemsOnObject(state, object.id).find(item => item.kind === "container" && item.type === "cup");
-        if (glass?.kind !== "container") continue;
+        const dishware = dishwareAtSink(state, object.id);
+        if (!dishware) continue;
         const wash = state.washing?.sinkId === object.id ? state.washing : undefined;
         const label = badge("wash-" + object.id, "station-progress sink-progress", object.position, 1.25);
-        const phase = wash ? (wash.active ? "washing" : "paused") : glassNeedsWash(state, glass) ? "waiting" : "ready";
+        const phase = wash?.active ? "washing" : dishwareNeedsWash(state, dishware) ? "paused" : "ready";
         if (label.dataset.phase !== phase) {
           label.dataset.phase = phase;
           const icon = document.createElement("b");
           icon.className = "wash-drop";
           const body = document.createElement("span");
           const message = document.createElement("strong");
-          message.textContent = phase === "washing" ? "Washing" : phase === "paused" ? "Hold to wash"
-            : phase === "waiting" ? "Start wash" : "Clean";
+          message.textContent = phase === "washing" ? "Washing" : phase === "paused" ? "Hold to wash" : "Clean";
           body.append(message, document.createElement("i"));
           label.replaceChildren(icon, body);
         }

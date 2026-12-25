@@ -1,5 +1,5 @@
 import { getContainerContents, getItem } from "../core/items";
-import { glassNeedsWash, type RunState } from "../core/run";
+import { dishwareNeedsWash, type RunState } from "../core/run";
 import { CONFIG, ITEMS } from "../data/demo";
 
 /** Read the real items and orders so the guide follows the player's own pace and layout. */
@@ -18,11 +18,11 @@ export function createPracticeGuide() {
       const location = glass.location;
       if (guest?.status === "eating" || guest?.status === "served") return "Once the guest finishes, pick up their empty glass.";
       const station = location.type === "object" ? state.grid.objects[location.objectId]?.type : undefined;
-      if (glassNeedsWash(state, glass)) {
+      if (dishwareNeedsWash(state, glass)) {
         if (station === "wash_station") {
-          return state.washing ? "Hold Pick / Place at the sink to wash the glass." : "Face the sink and press Use to start washing.";
+          return "Hold Pick / Place at the sink to wash the glass.";
         }
-        return location.type === "player" ? "Put the dirty glass in the sink." : "Pick up the dirty glass from the table.";
+        return location.type === "player" ? "Face the sink and press Use to put the dirty glass in." : "Pick up the dirty glass from the table.";
       }
       if (station === "cup_holder") {
         finished = true;

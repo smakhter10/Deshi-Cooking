@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { DishType, ContainerType, IngredientType, ItemContentType } from "../core/types";
-import { box, cylinder, icosahedron, sphere, torus } from "./meshKit";
+import { box, cylinder, icosahedron, lambert, sphere, torus } from "./meshKit";
 import { PALETTE } from "./palette";
 
 /**
@@ -360,22 +360,25 @@ export function buildContainerModel(type: ContainerType, contents: readonly Item
       return g;
     }
     case "cooking_pot": {
-      // Open steel cooking pot with two side handles and a visible liquid surface.
+      // A shallow aluminum cha pot with solid walls, a rolled rim, and an open interior.
+      const profile = [
+        [0, 0], [0.105, 0], [0.125, 0.016], [0.141, 0.09], [0.15, 0.169],
+        [0.145, 0.18], [0.133, 0.168], [0.119, 0.058], [0.102, 0.024], [0, 0.024],
+      ].map(([radius, y]) => new THREE.Vector2(radius, y));
+      const bowl = new THREE.Mesh(new THREE.LatheGeometry(profile, 16), lambert(PALETTE.steel, { flatShading: true }));
+      bowl.castShadow = bowl.receiveShadow = true;
       g.add(
-        cylinder(0.14, 0.122, 0.158, 12, PALETTE.steel, {
-          position: [0, 0.079, 0],
-          flatShading: true,
-        }),
+        bowl,
+        torus(0.145, 0.008, 5, 16, PALETTE.steelLight, { position: [0, 0.176, 0], rotation: [Math.PI / 2, 0, 0] }),
+        torus(0.127, 0.005, 5, 16, PALETTE.steelDark, { position: [0, 0.025, 0], rotation: [Math.PI / 2, 0, 0] }),
       );
-      g.add(
-        cylinder(0.15, 0.15, 0.02, 12, PALETTE.steelLight, {
-          position: [0, 0.162, 0],
-          flatShading: true,
-        }),
-      );
-      g.add(box(0.07, 0.026, 0.035, PALETTE.charcoal, { position: [-0.17, 0.118, 0] }));
-      g.add(box(0.07, 0.026, 0.035, PALETTE.charcoal, { position: [0.17, 0.118, 0] }));
-      addContentsDisc(g, contents, 0.173, 0.116);
+      for (const side of [-1, 1]) {
+        for (const z of [-0.037, 0.037]) {
+          g.add(box(0.047, 0.017, 0.016, PALETTE.steelDark, { position: [side * 0.162, 0.124, z] }));
+        }
+        g.add(box(0.023, 0.026, 0.087, PALETTE.charcoal, { position: [side * 0.192, 0.124, 0] }));
+      }
+      addContentsDisc(g, contents, contents.length ? 0.145 : 0.032, contents.length ? 0.122 : 0.098);
       return g;
     }
     case "mixing_bowl": {
