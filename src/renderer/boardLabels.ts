@@ -4,12 +4,19 @@ import { getPhaseDuration, getPhaseProgress, type CookingCatalog } from "../core
 import { getContainerContents, getItemsOnObject } from "../core/items";
 import { dishwareAtSink, dishwareNeedsWash, washDuration, type RunState } from "../core/run";
 import type { Position } from "../core/types";
-import { foodArt } from "../data/art";
+import { foodArt, glassArt } from "../data/art";
 import { ITEMS } from "../data/demo";
 import { createTranslator, type Language } from "../ui/language";
 import type { ItemView } from "./itemView";
 
 const PHASES = { preparing: "Heating", cooking: "Brewing", ready: "Ready", burning: "Burning", burnt: "Burnt" };
+
+function glassIcon(dirty: boolean): HTMLImageElement {
+  const icon = document.createElement("img");
+  icon.src = glassArt(dirty);
+  icon.alt = "";
+  return icon;
+}
 
 export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasElement, camera: THREE.Camera, language: () => Language) {
   const t = createTranslator(language);
@@ -113,12 +120,12 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
         const wash = state.washing?.sinkId === object.id ? state.washing : undefined;
         const label = badge("wash-" + object.id, "station-progress sink-progress", object.position, 1.25);
         const phase = wash?.active ? "washing" : dishwareNeedsWash(state, dishware) ? "paused" : "ready";
-        const signature = locale + phase;
+        const signature = locale + phase + dishware.type;
         if (label.dataset.sprite !== signature) {
           label.dataset.sprite = signature;
           label.dataset.phase = phase;
-          const icon = document.createElement("b");
-          icon.className = "wash-drop";
+          const icon = dishware.type === "cup" ? glassIcon(phase !== "ready") : document.createElement("b");
+          if (dishware.type !== "cup") icon.className = "wash-drop";
           const body = document.createElement("span");
           const message = document.createElement("strong");
           message.textContent = t(phase === "washing" ? "Washing" : phase === "paused" ? "Hold to wash" : "Clean");
@@ -137,7 +144,7 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
           if (label.dataset.locale !== locale) {
             label.dataset.locale = locale;
             label.title = t("Dirty {item}", { item: t(ITEMS.containers[item.type].label).toLowerCase() });
-            label.replaceChildren(document.createElement("i"));
+            label.replaceChildren(item.type === "cup" ? glassIcon(true) : document.createElement("i"));
           }
         }
       }

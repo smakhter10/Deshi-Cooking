@@ -5,14 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#172c26" />
     <link rel="icon" type="image/x-icon" href="%BASE_URL%favicon.ico" />
-    <meta name="description" content="Run a Bangladeshi roadside tea stall in Deshi Cooking, a solo and local co-op cooking roguelike." />
-    <title>Deshi Cooking · Roadside Tea Stall</title>
+    <meta name="description" content="Grow your cooking business across Bangladesh in Deshi Cooking, a solo and local co-op cooking game." />
+    <title>Deshi Cooking</title>
   </head>
   <body>
     <main id="app" data-title="true">
       <div id="stage"><canvas id="game-canvas" aria-label="Isometric view of the Deshi Cooking tea stall"></canvas></div>
       <div id="labels" aria-hidden="true"></div>
       <div id="ui"></div>
+      <div id="startup" class="loading-screen">
+        <img class="loading-art" src="%BASE_URL%assets/branding/stage-one.webp" alt="" fetchpriority="high" />
+        <progress id="loading-progress" value="0" max="1" aria-label="Loading…"></progress>
+      </div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

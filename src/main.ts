@@ -47,9 +47,31 @@ async function bootstrap(): Promise<() => void> {
   const t = createTranslator(() => settings.language);
   const runConfig = { ...CONFIG, message: t };
   const records = loadRecords();
-  const [stallAssets, guestModels, ratanModel, miliModel] = await Promise.all([
-    loadStallAssets(), loadGuestModels(), loadCookModel("ratan"), loadCookModel("mili"),
-  ]);
+  element("#startup").hidden = false;
+  document.documentElement.lang = settings.language;
+  const progress = element<HTMLProgressElement>("#loading-progress");
+  progress.setAttribute("aria-label", t("Loading…"));
+  const branding = import.meta.env.BASE_URL + "assets/branding/";
+  let completed = 0;
+  progress.value = 0;
+  function track<T>(task: Promise<T>): Promise<T> {
+    return task.then(result => {
+      progress.value = ++completed;
+      return result;
+    });
+  }
+  function decodeImage(file: string): Promise<void> {
+    const image = new Image();
+    image.src = branding + file;
+    return image.decode();
+  }
+  const startupTasks = [
+    track(loadStallAssets()), track(loadGuestModels()), track(loadCookModel("ratan")), track(loadCookModel("mili")),
+    track(decodeImage("marigold-logo.webp")), track(decodeImage("main-menu.webp")),
+    track(element<HTMLImageElement>(".loading-art").decode()),
+  ] as const;
+  progress.max = startupTasks.length;
+  const [stallAssets, guestModels, ratanModel, miliModel] = await Promise.all(startupTasks);
   const stage = createStage(canvas);
   const labels = createBoardIndicators(element("#labels"), canvas, stage.camera, () => settings.language);
   const effects = createEffects();
@@ -246,6 +268,7 @@ async function bootstrap(): Promise<() => void> {
       noticeUntil = 0;
       ui.message("");
       ui.refreshLanguage(state, started);
+      renderHud(performance.now(), arranging ? arrangePreview() : null);
     }
     if (key === "quality") resize();
     if (key === "uniform") {
@@ -373,6 +396,26 @@ async function bootstrap(): Promise<() => void> {
   ui.refreshLanguage(state, started);
   show("title");
 
+  function renderHud(now: number, preview: ReturnType<typeof arrangePreview> | null): void {
+    const hands = state.players.map((candidate, index) => {
+      const hand = playerHud(state, candidate, index, runConfig);
+      if (!arranging) return hand;
+      const pick = index === 0 ? "F" : "K";
+      const use = index === 0 ? "E" : "J";
+      if (carry?.playerId === candidate.id) {
+        return {
+          carried: t(INTERACTABLES[preview?.furniture?.type ?? ""]?.label ?? "Furniture"),
+          actions: [{ key: pick, label: t(preview?.allowed ? "Place furniture" : "Find a green tile") }, { key: use, label: t("Cancel move") }],
+        };
+      }
+      return { ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] };
+    });
+    ui.updateHud(state, hands, cookingLabel(state, runConfig), arranging);
+    const practiceHint = practiceGuide?.(state) ?? "";
+    ui.message(now < noticeUntil ? notice : practiceHint);
+    lastHud = now;
+  }
+
   function render(now: number): void {
     rafId = requestAnimationFrame(render);
     const dt = Math.min(0.25, Math.max(0, (now - lastFrame) / 1000));
@@ -426,25 +469,7 @@ async function bootstrap(): Promise<() => void> {
       preview?.furniture ?? null, preview?.player.position ?? null);
     views.appliances.sync(state, animationDt);
     labels.sync(state, activeCookingCatalog(state, CONFIG), screen === "game", views.items, carry?.objectId);
-    if (now - lastHud >= 75 && screen === "game") {
-      const hands = state.players.map((candidate, index) => {
-        const hand = playerHud(state, candidate, index, runConfig);
-        if (!arranging) return hand;
-        const pick = index === 0 ? "F" : "K";
-        const use = index === 0 ? "E" : "J";
-        if (carry?.playerId === candidate.id) {
-          return {
-            carried: t(INTERACTABLES[preview?.furniture?.type ?? ""]?.label ?? "Furniture"),
-            actions: [{ key: pick, label: t(preview?.allowed ? "Place furniture" : "Find a green tile") }, { key: use, label: t("Cancel move") }],
-          };
-        }
-        return { ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] };
-      });
-      ui.updateHud(state, hands, cookingLabel(state, runConfig), arranging);
-      const practiceHint = practiceGuide?.(state) ?? "";
-      ui.message(now < noticeUntil ? notice : practiceHint);
-      lastHud = now;
-    }
+    if (now - lastHud >= 75 && screen === "game") renderHud(now, preview);
     stage.render();
   }
   rafId = requestAnimationFrame(render);
@@ -470,8 +495,10 @@ async function bootstrap(): Promise<() => void> {
 
 try {
   const dispose = await bootstrap();
+  element("#startup").hidden = true;
   if (import.meta.hot) import.meta.hot.dispose(dispose);
 } catch (error) {
+  element("#startup").hidden = true;
   const message = document.createElement("p");
   message.className = "startup-error";
   const language = loadSettings().language;

@@ -3,6 +3,7 @@ import { getCarriedItem, getContainerContents, getItemLabel } from "../core/item
 import { activeCookingCatalog, interactionHint, pickupHint, type RunConfig, type RunState } from "../core/run";
 import { formatMessage, type MessageFormatter } from "../core/message";
 import type { ItemState, PlayerState } from "../core/types";
+import { foodArt, glassArt } from "../data/art";
 import { CONFIG, ITEMS } from "../data/demo";
 import type { PlayerHud } from "./demoUi";
 
@@ -23,10 +24,13 @@ export function playerHud(state: RunState, player: PlayerState, index: number, c
   if (use) actions.push({ key: index === 0 ? "E" : "J", label: use });
   const contents = parts.map(part => name(part, t));
   const dish = parts.find(item => item.kind === "dish");
+  const cup = carried?.kind === "container" && carried.type === "cup" ? carried : undefined;
+  const food = carried?.kind === "ingredient" ? carried.type : dish?.type;
+  const icon = cup?.dirty ? glassArt(true) : food ? foodArt(food) : cup ? glassArt(false) : undefined;
   return {
     actions,
     carried: carried ? name(carried, t) + (contents.length ? " · " + contents.join(", ") : "") : t("Empty hands"),
-    food: carried?.kind === "ingredient" ? carried.type : dish?.type,
+    icon,
   };
 }
 

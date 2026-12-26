@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "targets": [
+    "src/style.css",
+    "src/ui/demoUi.ts",
+    "index.html"
+  ],
+  "items": [
+    {
+      "kind": "file",
+      "value": "src/style.css",
+      "file": "src/style.css",
+      "line": 1
+    },
+    {
+      "kind": "file",
+      "value": "src/ui/demoUi.ts",
+      "file": "src/ui/demoUi.ts",
+      "line": 1
+    },
+    {
+      "kind": "field",
+      "value": "language",
+      "line": 230,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "field",
+      "value": "volume",
+      "line": 235,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "field",
+      "value": "quality",
+      "line": 236,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "field",
+      "value": "motion",
+      "line": 240,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "field",
+      "value": "uniform",
+      "line": 242,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "field",
+      "value": "relaxed",
+      "line": 246,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "game-title",
+      "line": 78,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "order-heading",
+      "line": 88,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "dialog-title",
+      "line": 229,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "sound-volume",
+      "line": 235,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "dialog-title",
+      "line": 252,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "dialog-title",
+      "line": 260,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "dialog-title",
+      "line": 269,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "shift-title",
+      "line": 300,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "id",
+      "value": "dialog-title",
+      "line": 309,
+      "file": "src/ui/demoUi.ts"
+    },
+    {
+      "kind": "file",
+      "value": "index.html",
+      "file": "index.html",
+      "line": 1
+    },
+    {
+      "kind": "link",
+      "value": "%BASE_URL%favicon.ico",
+      "line": 7,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "app",
+      "line": 12,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "stage",
+      "line": 13,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "game-canvas",
+      "line": 13,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "labels",
+      "line": 14,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "ui",
+      "line": 15,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "startup",
+      "line": 16,
+      "file": "index.html"
+    },
+    {
+      "kind": "id",
+      "value": "loading-progress",
+      "line": 18,
+      "file": "index.html"
+    }
+  ]
+}

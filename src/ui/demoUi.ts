@@ -1,6 +1,5 @@
 import { BLUEPRINTS, MODIFIERS, canCallCustomer, type BlueprintId, type ModifierId, type RunState } from "../core/run";
 import { isCustomerSeated } from "../core/service";
-import type { ItemContentType } from "../core/types";
 import { foodArt, portraitArt } from "../data/art";
 import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
 import { createTranslator, displayNumber, type Language } from "./language";
@@ -23,7 +22,7 @@ export interface Records {
 export interface PlayerHud {
   carried: string;
   actions: { key: string; label: string }[];
-  food?: ItemContentType;
+  icon?: string;
 }
 
 export type Screen = "title" | "game" | "pause" | "settings" | "guide" | "shop" | "results";
@@ -75,14 +74,15 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   const t = createTranslator(() => settings.language);
   const number = (value: number) => displayNumber(settings.language, value);
   root.innerHTML = [
-    '<header class="site-head"><button class="quiet" data-screen="settings" data-copy="Settings"></button></header>',
     '<section class="title-view" aria-labelledby="game-title">',
-    '<div class="title-copy"><p class="bangla" lang="bn">দেশি রান্না</p><h1 id="game-title"><span data-copy="Deshi"></span><br><em data-copy="Cooking"></em></h1>',
-    '<p class="tagline" data-copy="Brew cha and run a roadside tea stall in rural Bangladesh."></p>',
-    '<div class="title-actions"><button class="primary resume-link" data-screen="game" hidden><span data-copy="Continue run"></span><span aria-hidden="true">→</span></button>',
+    '<div class="title-copy"><h1 id="game-title"><img class="title-logo" src="' + import.meta.env.BASE_URL + 'assets/branding/marigold-logo.webp" width="1536" height="1024" alt="Deshi Cooking"></h1>',
+    '<nav class="title-actions" data-copy-label="Main menu">',
+    '<button class="primary resume-link" data-screen="game" data-copy="Continue run" hidden></button>',
     '<button class="primary" data-start="solo">Play solo</button>',
-    '<button class="secondary" data-start="coop">Local co-op</button></div>',
-    '<div class="title-support"><button class="text-button" data-screen="guide" data-copy="How to play"></button><span class="title-record" data-record hidden></span></div></div></section>',
+    '<button class="secondary" data-start="coop">Local co-op</button>',
+    '<button class="text-button" data-screen="settings" data-copy="Settings"></button>',
+    '<button class="text-button" data-screen="guide" data-copy="How to play"></button></nav>',
+    '<p class="title-record" data-record hidden></p></div></section>',
     '<section class="play-view" hidden>',
     '<header class="run-head"><div class="run-stats" data-stats></div><button class="quiet" data-screen="pause"><span data-copy="Pause"></span> <kbd>Esc</kbd></button></header>',
     '<aside class="orders" aria-labelledby="order-heading" hidden><h2 id="order-heading" data-copy="Orders"></h2><div class="panel-body" data-orders></div></aside>',
@@ -95,7 +95,6 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     '</section><div class="scrim" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1"></section></div>',
   ].join("");
 
-  const header = get(root, ".site-head");
   const title = get(root, ".title-view");
   const play = get(root, ".play-view");
   const scrim = get(root, ".scrim");
@@ -174,7 +173,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
 
   const trapFocus = (event: KeyboardEvent) => {
     if (event.key !== "Tab" || scrim.hidden) return;
-    const focusable = [...dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input, select")];
+    const focusable = [...dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input, select, summary")];
     const first = focusable[0];
     const last = focusable.at(-1);
     if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
@@ -203,7 +202,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
 
   function refreshLanguage(state: RunState, started: boolean): void {
     document.documentElement.lang = settings.language;
-    document.title = t("Deshi Cooking · Roadside Tea Stall");
+    document.title = t("Deshi Cooking");
     document.querySelector("#game-canvas")?.setAttribute("aria-label", t("Isometric view of the Deshi Cooking tea stall"));
     for (const element of root.querySelectorAll<HTMLElement>("[data-copy]")) {
       element.textContent = t(element.dataset.copy!);
@@ -211,10 +210,16 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     for (const element of root.querySelectorAll<HTMLElement>("[data-copy-label]")) {
       element.setAttribute("aria-label", t(element.dataset.copyLabel!));
     }
-    get(title, ".bangla").hidden = settings.language === "bn";
+    get<HTMLImageElement>(title, ".title-logo").alt = t("Deshi Cooking");
     play.setAttribute("aria-label", t("Game information"));
     updateTitle(state, started);
     if (!scrim.hidden) renderModal(state);
+  }
+
+  function ledgerRows(entries: readonly (readonly [string, string])[]): string {
+    return '<dl class="ledger-rows">' + entries.map(([label, value]) =>
+      '<div><dt>' + t(label) + '</dt><dd>' + value + '</dd></div>',
+    ).join("") + '</dl>';
   }
 
   function renderModal(state: RunState): void {
@@ -226,7 +231,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <option value="en" lang="en"${settings.language === "en" ? " selected" : ""}>English</option>
           <option value="bn" lang="bn"${settings.language === "bn" ? " selected" : ""}>বাংলা</option>
         </select></label>`,
-        `<fieldset class="setting-group"><legend>${t("Audio & display")}</legend>`,
+        `<div class="settings-groups"><fieldset class="setting-group"><legend>${t("Audio & display")}</legend>`,
         `<div class="setting"><label for="sound-volume">${t("Sound effects")}</label><input id="sound-volume" name="volume" type="range" min="0" max="100" value="${settings.volume}"><output for="sound-volume">${number(settings.volume)}%</output></div>`,
         `<label class="setting">${t("Graphics")} <select name="quality">
           <option value="high"${settings.quality === "high" ? " selected" : ""}>${t("High")}</option>
@@ -238,7 +243,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <option value="classic">${t("Classic")}</option>
           <option value="indigo"${settings.uniform === "indigo" ? " selected" : ""}${records.reputation < 6 ? " disabled" : ""}>${t(records.reputation < 6 ? "Indigo · 6 reputation" : "Indigo")}</option>
         </select></label>`,
-        `<label class="setting"><span>${t("Relaxed service")}<small>${t("More patient customers on your next run")}</small></span><input type="checkbox" name="relaxed"${settings.relaxed ? " checked" : ""}></label></fieldset>`,
+        `<label class="setting"><span>${t("Relaxed service")}<small>${t("More patient customers on your next run")}</small></span><input type="checkbox" name="relaxed"${settings.relaxed ? " checked" : ""}></label></fieldset></div>`,
         `<div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button><button class="secondary" data-fullscreen>${t("Toggle fullscreen")}</button></div>`,
       ].join(""));
     } else if (screen === "guide") {
@@ -258,13 +263,21 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         <button class="secondary" data-screen="guide">${t("How to play")}</button>
         <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
     } else if (screen === "results") {
-      content(dialog, `<h2 id="dialog-title">${t("Closing time")}</h2><p>${t("Three customers left without their orders.")}</p>
-        <div class="result-stats">
-          <span><b>${number(state.day)}</b> ${t("Day reached")}</span><span><b>${number(state.served)}</b> ${t("Served")}</span>
-          <span><b>৳${number(state.revenue)}</b> ${t("Earned")}</span>
-        </div><p>${t("Reputation {count}", { count: records.reputation })} · ${t("Serve six customers to unlock the indigo apron.")}</p>
-        <div class="dialog-actions"><button class="primary" data-start="${state.players.length > 1 ? "coop" : "solo"}">${t("New run")}</button>
-          <button class="secondary" data-screen="title">${t("Main menu")}</button></div>`);
+      content(dialog, `<div class="closing-ledger">
+        <div class="closing-art" aria-hidden="true"></div>
+        <div class="closing-page">
+          <h2 id="dialog-title" class="ledger-heading">${t("Closing time")}</h2>
+          <p>${t("Three customers left without their orders.")}</p>
+          ${ledgerRows([
+            ["Day reached", number(state.day)],
+            ["Served", number(state.served)],
+            ["Earned", "৳" + number(state.revenue)],
+            ["Reputation", number(records.reputation)],
+          ])}
+          ${records.reputation < 6 ? `<p>${t("Serve six customers to unlock the indigo apron.")}</p>` : ""}
+          <div class="dialog-actions"><button class="primary" data-start="${state.players.length > 1 ? "coop" : "solo"}">${t("New run")}</button>
+            <button class="secondary" data-screen="title">${t("Main menu")}</button></div>
+        </div></div>`);
     } else if (screen === "shop") {
       const cards = state.offers.map(id => {
         const card = BLUEPRINTS.find(candidate => candidate.id === id)!;
@@ -280,13 +293,21 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         return `<button class="modifier" data-modifier="${id}"><b>${t(card.name)}</b><span>${t(card.description)}</span></button>`;
       }).join("");
       const shift = state.shiftStart;
-      const recap = shift ? `<div class="result-stats" aria-label="${t("Shift results")}">
-        <span><b>${number(state.served - shift.served)}</b> ${t("Orders served")}</span>
-        <span><b>${number(state.misses - shift.misses)}</b> ${t("Orders missed")}</span>
-        <span><b>৳${number(state.revenue - shift.revenue)}</b> ${t("Earned this shift")}</span></div>` : "";
-      content(dialog, `<div class="shop-heading"><div><p>${t("DAY {day} COMPLETE", { day: state.day })}</p>
-        <h2 id="dialog-title">${t("Blueprint shop")}</h2></div><div class="shop-budget"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></div></div>
-        ${recap}<div class="shop-grid">${cards || `<p>${t("All available blueprints are installed.")}</p>`}</div>
+      const dayComplete = t("Day {day} complete", { day: state.day });
+      const recap = shift ? `<section class="shift-ledger" aria-labelledby="shift-title">
+        <div class="shift-page">
+          <p class="ledger-day">${dayComplete}</p>
+          <h2 id="shift-title" class="ledger-heading">${t("Shift results")}</h2>
+          ${ledgerRows([
+            ["Orders served", number(state.served - shift.served)],
+            ["Orders missed", number(state.misses - shift.misses)],
+            ["Earned this shift", "৳" + number(state.revenue - shift.revenue)],
+          ])}
+        </div><div class="shift-art" aria-hidden="true"></div>
+      </section>` : `<p class="ledger-day">${dayComplete}</p>`;
+      content(dialog, `${recap}<div class="shop-heading">
+        <h2 id="dialog-title">${t("Blueprint shop")}</h2><div class="shop-budget"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></div></div>
+        <div class="shop-grid">${cards || `<p>${t("All available blueprints are installed.")}</p>`}</div>
         ${modifiers ? `<h3>${t("Choose a condition for the next service")}</h3><div class="modifier-grid">${modifiers}</div>` : ""}
         <div class="dialog-actions"><button class="primary" data-next${modifiers ? " disabled" : ""}>
           ${t("Prepare day {day}", { day: state.day + 1 })} <span aria-hidden="true">→</span></button>
@@ -341,8 +362,15 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <button class="primary" data-open>${t("Open service")} <kbd>Enter</kbd></button>` : "")
       : (state.practice ? `<button class="secondary" data-practice>${t("End practice")}</button>` : "")
         + (canCallCustomer(state) ? `<button class="secondary" data-bell>${t(state.practiceTableId ? "Call next pair" : "Call next customer")}</button>` : "");
+    const focusedAction = phase.querySelector<HTMLButtonElement>("button:focus");
+    const action = focusedAction?.getAttributeNames().find(name => name.startsWith("data-"));
     content(phase, phaseMarkup);
     phase.hidden = phaseMarkup.length === 0;
+    if (focusedAction && !focusedAction.isConnected && !phase.hidden) {
+      const buttons = [...phase.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+      const sameAction = action && buttons.find(button => button.getAttribute(action) === focusedAction.getAttribute(action));
+      (sameAction || buttons[0])?.focus({ preventScroll: true });
+    }
     content(hand, players.map((player, index) => {
       const actions = player.actions.length ? player.actions : [
         { key: index === 0 ? "F" : "K", label: t("Pick / Place") },
@@ -350,7 +378,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
       ];
       return `<div class="hand"><div class="staff-art"><img class="staff-portrait" src="${portraitArt(index, true)}" alt="">
         ${players.length > 1 ? `<span title="${t(index === 0 ? "P1" : "P2")}">${t("P{index}", { index: index + 1 })}</span>` : ""}</div>
-        <section><b>${player.food ? `<img class="held-icon" src="${foodArt(player.food)}" alt="">` : ""}${player.carried}</b>
+        <section><b>${player.icon ? `<img class="held-icon" src="${player.icon}" alt="">` : ""}${player.carried}</b>
         <div>${actions.map(action => `<span><kbd>${action.key}</kbd> ${action.label}</span>`).join("")}</div></section></div>`;
     }).join(""));
     cooking.textContent = cook;
@@ -364,11 +392,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     screen = next;
     root.dataset.title = String(basedOnTitle);
     root.dataset.screen = next;
-    header.hidden = !basedOnTitle;
     title.hidden = !basedOnTitle;
     play.hidden = basedOnTitle;
     scrim.hidden = !isModal;
-    header.inert = isModal;
     title.inert = isModal;
     play.inert = isModal;
     if (isModal) {
