@@ -18,6 +18,8 @@ const ALL_INGREDIENTS: readonly IngredientType[] = [
   "bun",
   "butter",
   "raw_singara",
+  "premade_dough",
+  "potato",
   "cooking_oil",
 ];
 
@@ -77,7 +79,7 @@ describe("prototype item surfaces", () => {
 });
 
 describe("prototype starting items", () => {
-  it("produces a consistent seed covering every ingredient and container", () => {
+  it("produces a consistent seed covering the prototype ingredients and containers", () => {
     const layout = createPrototypeLayout();
     const items = createPrototypeStartingItems(layout.grid);
     const state = { grid: layout.grid, players: [], items, appliances: [] };
@@ -90,7 +92,7 @@ describe("prototype starting items", () => {
     const containerTypes = new Set(
       items.filter((item) => item.kind === "container").map((item) => item.type),
     );
-    expect([...ingredientTypes].sort()).toEqual([...ALL_INGREDIENTS].sort());
+    expect([...ingredientTypes].sort()).toEqual(ALL_INGREDIENTS.filter(type => type !== "premade_dough" && type !== "potato").sort());
     expect([...containerTypes].sort()).toEqual([...ALL_CONTAINERS].sort());
 
     // Prototype seed: exactly one loaded container (sugar in a cup) and one floor item.

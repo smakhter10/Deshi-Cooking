@@ -233,7 +233,7 @@ export function getCarriedItem(state: GameState, player: PlayerState): ItemState
 export function isCookingLocked(state: GameState, itemId: string): boolean {
   const item = getItem(state, itemId);
   if (!item) return false;
-  if (item.kind === "container" && item.inUse) return true;
+  if (item.inUse) return true;
   if (item.location.type === "container") {
     const vessel = getItem(state, item.location.containerId);
     if (vessel?.kind === "container" && vessel.inUse) return true;

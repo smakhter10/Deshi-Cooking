@@ -4,11 +4,13 @@ import type { GridObject } from "../core/types";
 
 const models: Readonly<Record<string, string>> = {
   ingredient_bin: "StockBox",
+  bun_stand: "StockBox",
   prep_counter: "Worktop",
   tea_counter: "Worktop",
   dish_rack: "Worktop",
   cup_holder: "GlassRack",
   stove: "CountertopHob",
+  fryer: "CountertopHob",
   wash_station: "PorcelainSink",
   trash_bin: "WasteTin",
   table: "DiningTable",

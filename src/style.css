@@ -251,15 +251,15 @@ kbd {
 }
 .dialog:focus-visible { outline: 2px solid #f5bd67; outline-offset: 2px; }
 .dialog :where(button, summary, input, select):focus-visible { outline-color: #893d28; }
-[data-screen="shop"] .dialog { width: min(100%, 700px); }
+[data-screen="upgrades"] .dialog, [data-screen="shop"] .dialog { width: min(100%, 700px); }
 .dialog h2 { font: 700 clamp(27px, 4vw, 42px)/1.05 var(--heading); margin: 0 0 15px; }
 .dialog p { font-size: 13px; color: var(--ink-soft); line-height: 1.5; }
 .dialog h3 { font: 700 17px/1.15 var(--heading); }
 .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 .dialog .primary { background: var(--forest); color: var(--cream); border-color: #284f3f; box-shadow: 0 2px 0 #123124; }
 .dialog .primary:hover:not(:disabled) { background: var(--forest-raised); }
-.dialog :is(.secondary, .modifier) { color: var(--ink); background: #fff3d9; border-color: #b69a6b; }
-.dialog :is(.secondary, .modifier):hover:not(:disabled) { background: #f1d9aa; }
+.dialog .secondary { color: var(--ink); background: #fff3d9; border-color: #b69a6b; }
+.dialog .secondary:hover:not(:disabled) { background: #f1d9aa; }
 .dialog .text-button { color: #743d2a; padding-inline: 7px; }
 .guide-list { padding-left: 22px; margin: 0 0 12px; font-size: 13px; line-height: 1.5; }
 .guide-list li { padding-block: 4px; }
@@ -291,9 +291,19 @@ kbd {
 .shop-card small { color: var(--rust); font-size: 11px; }
 .shop-card p { font-size: 12px; margin-bottom: auto; }
 .shop-card button { min-height: 32px; padding: 4px 7px; }
-.modifier-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 7px; }
-.modifier { align-items: flex-start; flex-direction: column; text-align: left; gap: 4px; }
-.modifier span { font-weight: 400; color: var(--ink-soft); font-size: 12px; line-height: 1.35; }
+.modifier-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 7px; }
+.modifier {
+  align-items: center;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 90px;
+  padding: 12px;
+  border: 3px double #e5b75b;
+  background: var(--stall-teal, #164b40);
+  color: #fff2cf;
+}
+.modifier span { font: 700 26px/1 var(--heading); color: #f3ca73; }
+.modifier:not(:disabled):hover { background: #225b4f; color: #fff2cf; }
 [data-screen="results"] .dialog {
   width: min(100%, 880px); padding: 0; border: 5px double #f2cd75; background: #f6e6c2;
 }
@@ -403,7 +413,7 @@ kbd {
   .hand { gap: 6px; }
   .hand section > div { font-size: 10px; }
   .phase-controls button { padding-inline: 8px; min-height: 33px; font-size: 11px; }
-  .shop-grid { grid-template-columns: 1fr; }
+  .shop-grid, .modifier-grid { grid-template-columns: 1fr; }
   .order-bubble { transform: translate(-50%, -100%) scale(.88); transform-origin: 50% 100%; }
 }
 @media (pointer: coarse) {
@@ -570,3 +580,8 @@ kbd {
 @media (pointer: coarse) {
   .play-view .recipe-panel summary, .play-dock .phase-controls button { min-height: 44px; }
 }
+
+.lobby-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 10px; }
+.lobby-code b { letter-spacing: .14em; }
+.lobby-roster { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 0; list-style: none; border-bottom: 1px solid var(--paper-line); }
+[data-screen="lobby"] input[name="room"] { min-width: 11em; flex: 1; color: var(--ink); background: #fff3d9; border: 1px solid var(--paper-line); padding: 7px; }

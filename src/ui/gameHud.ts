@@ -25,7 +25,7 @@ export function playerHud(state: RunState, player: PlayerState, index: number, c
   const contents = parts.map(part => name(part, t));
   const dish = parts.find(item => item.kind === "dish");
   const cup = carried?.kind === "container" && carried.type === "cup" ? carried : undefined;
-  const food = carried?.kind === "ingredient" ? carried.type : dish?.type;
+  const food = carried?.kind === "ingredient" || carried?.kind === "dish" ? carried.type : dish?.type;
   const icon = cup?.dirty ? glassArt(true) : food ? foodArt(food) : cup ? glassArt(false) : undefined;
   return {
     actions,

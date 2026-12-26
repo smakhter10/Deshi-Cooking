@@ -18,6 +18,8 @@ const CONTENT_COLORS: Readonly<Record<IngredientType, number>> = {
   sugar: PALETTE.white,
   bun: PALETTE.bun,
   butter: PALETTE.butter,
+  premade_dough: 0xf4d6a1,
+  potato: 0xb5864f,
   raw_singara: PALETTE.pastry,
   cooking_oil: PALETTE.yellow,
 };
@@ -244,6 +246,11 @@ export function buildIngredientModel(type: IngredientType): THREE.Group {
       g.add(box(0.17, 0.012, 0.13, PALETTE.cream, { position: [0, 0.006, 0] }));
       g.add(box(0.135, 0.062, 0.1, PALETTE.butter, { position: [0, 0.043, 0] }));
       g.add(box(0.115, 0.014, 0.082, PALETTE.butterLight, { position: [0, 0.081, 0] }));
+      return g;
+    }
+    case "premade_dough":
+    case "potato": {
+      g.add(sphere(type === "potato" ? .105 : .118, 12, 8, CONTENT_COLORS[type], { position: [0, .075, 0], scale: [1.16, .69, .91] }));
       return g;
     }
     case "raw_singara": {

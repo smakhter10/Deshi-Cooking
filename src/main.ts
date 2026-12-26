@@ -1,7 +1,11 @@
 import "./style.css";
+import { isTileWalkable } from "./core/grid";
+import { getCarriedItem, getItemsOnObject } from "./core/items";
+import { createPlayer } from "./core/player";
+import { createOnline, normalizeRoom, type OnlineFrame } from "./online";
 import { facedTile } from "./core/interaction";
 import {
-  activeCookingCatalog, arrangementTarget, beginPractice, buyBlueprint, callCustomer, canArrange, canReposition, chooseModifier,
+  activeCookingCatalog, arrangementTarget, beginPractice, buyUpgrade, callCustomer, canArrange, canReposition, choosePowerUp,
   nextDay, reposition, startService, updateRun, type RunEvent, type RunState,
 } from "./core/run";
 import type { GameEvent, PlayerInput, Position } from "./core/types";
@@ -30,7 +34,7 @@ import type { MessageValues } from "./core/message";
 import { createEffects } from "./ui/effects";
 import { cookingLabel, playerHud } from "./ui/gameHud";
 import { createPracticeGuide } from "./ui/practiceGuide";
-import { clearCheckpoint, loadCheckpoint, loadRecords, loadSettings, saveCheckpoint, writeStorage } from "./ui/storage";
+import { clearCheckpoint, loadRecords, loadSettings, writeStorage } from "./ui/storage";
 
 const FIXED_DT = 1 / 60;
 
@@ -76,36 +80,53 @@ async function bootstrap(): Promise<() => void> {
   const labels = createBoardIndicators(element("#labels"), canvas, stage.camera, () => settings.language);
   const effects = createEffects();
   const input = new InputManager(window);
-  const checkpoint = loadCheckpoint();
-  let state = checkpoint ?? newDemo(1, false, settings.relaxed);
+  clearCheckpoint();
+  let state = newDemo(1, false, settings.relaxed);
   input.coOp = state.players.length > 1;
   let practiceOriginal: RunState | null = null;
   let practiceGuide: ReturnType<typeof createPracticeGuide> | null = null;
   let screen: Screen = "title";
-  let started = checkpoint !== null;
+  let started = false;
   let titleContext = true;
   let previousScreen: Screen = "title";
   let arranging = false;
   let carry: { playerId: string; objectId: string } | null = null;
   let notice = "";
   let noticeUntil = 0;
-  let credited = checkpoint?.served ?? 0;
   let accumulator = 0;
   let lastFrame = performance.now();
   let lastHud = 0;
   let sceneDirty = true;
   let prevPositions: Position[] = [];
   let rafId = 0;
+  let worldRevision = 0;
+  let remoteRevision = -1;
+  let lastOnlineInput = 0;
+  let lastRemoteFrame = 0;
   const events: GameEvent[] = [];
   const notices: RunEvent[] = [];
+  const online = createOnline(settings.uniform, {
+    changed: () => { if (screen === "lobby") ui.renderModal(state); },
+    frame: receiveFrame,
+    ended(message) {
+      show("title");
+      show("lobby");
+      notify(message);
+    },
+    departed: removeRemotePlayer,
+  });
   let views = createViews();
 
   function createViews() {
+    worldRevision++;
     const world = buildWorld(state.grid, stallAssets);
     const scenery = createScenery(state.grid);
     const apronColor = settings.uniform === "indigo" ? cssPalette("--staff-apron-indigo") : undefined;
-    const playerViews = state.players.map((_player, index) =>
-      (index === 0 ? ratanModel : miliModel).create(state.grid, apronColor));
+    const apronColors = { classic: undefined, indigo: cssPalette("--staff-apron-indigo"), leaf: "#59774b", marigold: "#ca7130" };
+    const playerViews = state.players.map((player, index) => {
+      const member = online.launched ? online.roster.find(member => member.id === player.id) : undefined;
+      return (index % 2 === 0 ? ratanModel : miliModel).create(state.grid, member ? apronColors[member.apron] : apronColor);
+    });
     const anchors = new Map(state.players.flatMap((player, index) => {
       const view = playerViews[index];
       return view ? [[player.id, view.heldAnchor] as const] : [];
@@ -151,21 +172,81 @@ async function bootstrap(): Promise<() => void> {
     stage.camera.updateProjectionMatrix();
   }
 
+  function removeRemotePlayer(id: string): void {
+    const player = state.players.find(candidate => candidate.id === id);
+    if (!player) return;
+    const item = getCarriedItem(state, player);
+    if (item) {
+      const prep = Object.values(state.grid.objects).find(object => object.type === "prep_counter"
+        && getItemsOnObject(state, object.id).length < (SURFACES.prep_counter?.capacity ?? 0));
+      const floor = state.grid.tiles.flat().find(tile => tile.type === "floor" && tile.itemIds.length === 0
+        && isTileWalkable(state.grid, tile.position.x, tile.position.y) && tile.occupiedBy === null);
+      if (prep) item.location = { type: "object", objectId: prep.id };
+      else if (floor) {
+        item.location = { type: "tile", position: { ...floor.position } };
+        floor.itemIds.push(item.id);
+      }
+      player.heldItemId = null;
+    }
+    if (carry?.playerId === id) carry = null;
+    player.isActive = false;
+    delete player.velocity;
+  }
+
+  function receiveFrame(frame: OnlineFrame): void {
+    const oldDraft = state.draftSize;
+    lastRemoteFrame = performance.now();
+    const former = state.players.map(player => ({ ...player.position }));
+    state = frame.state;
+    arranging = frame.arranging;
+    carry = frame.carry;
+    if (remoteRevision !== frame.revision) {
+      remoteRevision = frame.revision;
+      disposeViews();
+      views = createViews();
+    } else {
+      prevPositions = former;
+    }
+    const destination = frame.screen === "upgrades" ? "pause" : frame.screen;
+    started = true;
+    if (destination !== screen) {
+      show(destination);
+      if (destination === "results" && state.phase === "chapter_complete") record();
+    } else if (screen === "shop" && oldDraft !== state.draftSize) {
+      ui.renderModal(state);
+    }
+    sceneDirty = true;
+  }
+
   function record(): void {
     if (state.practice) return;
-    const credit = state.served - credited;
-    records.reputation += Math.max(0, credit);
-    credited = state.served;
+    if (state.phase === "chapter_complete") {
+      records.reputation += state.served;
+      records.kacchiUnlocked = true;
+    }
     records.day = Math.max(records.day, state.day);
     records.served = Math.max(records.served, state.served);
     writeStorage("deshi-tong.records", records);
   }
 
   function show(next: Screen): void {
-    if (next === "title" && practiceOriginal) restorePrep();
+    if (next === "title") {
+      online.stop();
+      remoteRevision = -1;
+    }
+    if (next === "title" && started) {
+      disposeViews();
+      state = newDemo(1, false, settings.relaxed);
+      practiceOriginal = null;
+      practiceGuide = null;
+      started = false;
+      arranging = false;
+      carry = null;
+      views = createViews();
+    }
     if (next === "settings" || next === "guide") previousScreen = screen;
-    if (next === "title") titleContext = true;
-    if (next === "game" || next === "shop" || next === "results" || next === "pause") titleContext = false;
+    if (next === "title" || next === "lobby") titleContext = true;
+    if (next === "game" || next === "shop" || next === "upgrades" || next === "results" || next === "pause") titleContext = false;
     screen = next;
     input.active = screen === "game";
     input.clear();
@@ -181,11 +262,12 @@ async function bootstrap(): Promise<() => void> {
   function resume(): void {
     if (!started) return;
     effects.unlock();
-    show(state.phase === "shop" ? "shop" : state.phase === "game_over" ? "results" : "game");
+    show(state.phase === "shop" ? "shop" : (state.phase === "game_over" || state.phase === "chapter_complete") ? "results" : "game");
   }
 
   function back(): void {
     if (screen === "pause") show("game");
+    else if (screen === "upgrades") show("game");
     else if (screen === "settings" || screen === "guide") show(previousScreen);
   }
 
@@ -194,27 +276,29 @@ async function bootstrap(): Promise<() => void> {
     noticeUntil = performance.now() + 2850;
   }
 
-  function start(coOp: boolean): void {
+  function start(coOp: boolean, host = false): void {
+    if (!host) online.stop();
     effects.unlock();
     disposeViews();
     const seed = crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
     state = newDemo(seed, coOp, settings.relaxed);
+    if (host) {
+      const spawns = [{x:5,y:6}, {x:4,y:6}, {x:5,y:5}, {x:3,y:6}];
+      state.players = online.roster.map((member, index) => createPlayer(member.id, spawns[index]!, "up"));
+    }
     practiceOriginal = null;
     practiceGuide = null;
     views = createViews();
-    credited = 0;
     arranging = false;
     carry = null;
     started = true;
     input.coOp = coOp;
-    saveCheckpoint(state);
     notify("Pick up water and tea leaves from the pictured bins.");
     show("game");
   }
 
   function service(): void {
-    if (screen !== "game" || state.phase !== "preparation") return;
-    saveCheckpoint(state);
+    if ((online.launched && !online.hosting) || screen !== "game" || state.phase !== "preparation") return;
     if (!startService(state, CONFIG)) return;
     arranging = false;
     carry = null;
@@ -238,7 +322,7 @@ async function bootstrap(): Promise<() => void> {
       show("game");
       return;
     }
-    if (screen !== "game") return;
+    if (screen !== "game" || online.launched) return;
     const session = beginPractice(state, CONFIG, withPair);
     if (!session) {
       if (withPair) notify("Set out a table with two reachable stools to practice with two guests.");
@@ -284,7 +368,7 @@ async function bootstrap(): Promise<() => void> {
   }
 
   function layout(): void {
-    if (screen !== "game" || state.phase !== "preparation") return;
+    if ((online.launched && !online.hosting) || screen !== "game" || state.phase !== "preparation") return;
     arranging = !arranging;
     carry = null;
     if (arranging) notify("Face furniture and press Pick / Place to lift it.");
@@ -292,15 +376,26 @@ async function bootstrap(): Promise<() => void> {
 
   const ui = createDemoUi(element("#ui"), {
     start,
+    online,
+    launchLobby() { if (online.start()) start(false, true); },
+    copyInvite() {
+      if (!online.room) return;
+      const invite = new URL(location.href);
+      invite.searchParams.set("room", online.room);
+      void navigator.clipboard?.writeText(invite.href).catch(() => undefined);
+    },
     screen(next) {
+      if (online.launched && !online.hosting && next !== "title" && next !== "lobby") return;
       if (next === "pause" && screen !== "game") return;
+      if (next === "upgrades" && (screen !== "game" || state.phase !== "preparation")) return;
+      if (next === "upgrades") { arranging = false; carry = null; }
       if (next === "game") resume();
       else show(next);
     },
     back, service, layout, practice, ringBell, setting: setSetting,
     nextDay() {
+      if (online.launched && !online.hosting) return;
       if (!nextDay(state, CONFIG)) return;
-      saveCheckpoint(state);
       disposeViews();
       views = createViews();
       const newDish = CONFIG.recipes.find(recipe => recipe.unlockDay === state.day);
@@ -309,15 +404,16 @@ async function bootstrap(): Promise<() => void> {
       show("game");
     },
     purchase(id) {
-      if (buyBlueprint(state, id)) {
-        saveCheckpoint(state);
-        effects.play("paid", settings.volume);
-      }
-      ui.renderModal(state);
+      if (!buyUpgrade(state, runConfig, id)) return false;
+      disposeViews();
+      views = createViews();
+      sceneDirty = true;
+      effects.play("paid", settings.volume);
+      return true;
     },
-    modifier(id) {
-      chooseModifier(state, id);
-      saveCheckpoint(state);
+    modifier(slot) {
+      if (online.launched && !online.hosting) return;
+      choosePowerUp(state, slot);
       ui.renderModal(state);
     },
     fullscreen() {
@@ -328,7 +424,7 @@ async function bootstrap(): Promise<() => void> {
   }, settings, records);
 
   const down = (event: KeyboardEvent) => {
-    if (event.repeat) return;
+    if (event.repeat || (online.launched && !online.hosting)) return;
     if (event.code === "Escape") {
       if (screen === "game" && arranging) layout();
       else if (screen === "game") show("pause");
@@ -362,7 +458,7 @@ async function bootstrap(): Promise<() => void> {
         views.world.group.removeFromParent();
         views.world = buildWorld(state.grid, stallAssets);
         views.group.add(views.world.group);
-        saveCheckpoint(state);
+        worldRevision++;
         notify("Furniture placed");
         continue;
       }
@@ -394,21 +490,24 @@ async function bootstrap(): Promise<() => void> {
   window.addEventListener("keydown", down);
   document.addEventListener("visibilitychange", onVisibility);
   ui.refreshLanguage(state, started);
-  show("title");
+  const inviteRoom = normalizeRoom(new URL(location.href).searchParams.get("room") ?? "");
+  show(inviteRoom ? "lobby" : "title");
 
   function renderHud(now: number, preview: ReturnType<typeof arrangePreview> | null): void {
-    const hands = state.players.map((candidate, index) => {
-      const hand = playerHud(state, candidate, index, runConfig);
-      if (!arranging) return hand;
-      const pick = index === 0 ? "F" : "K";
-      const use = index === 0 ? "E" : "J";
+    const hands = state.players.flatMap((candidate, index) => {
+      if (online.launched && candidate.id !== online.localId) return [];
+      const controls = online.launched ? 0 : index;
+      const hand = { ...playerHud(state, candidate, controls, runConfig), slot: index };
+      if (!arranging) return [hand];
+      const pick = controls === 0 ? "F" : "K";
+      const use = controls === 0 ? "E" : "J";
       if (carry?.playerId === candidate.id) {
-        return {
+        return [{ ...hand,
           carried: t(INTERACTABLES[preview?.furniture?.type ?? ""]?.label ?? "Furniture"),
           actions: [{ key: pick, label: t(preview?.allowed ? "Place furniture" : "Find a green tile") }, { key: use, label: t("Cancel move") }],
-        };
+        }];
       }
-      return { ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] };
+      return [{ ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] }];
     });
     ui.updateHud(state, hands, cookingLabel(state, runConfig), arranging);
     const practiceHint = practiceGuide?.(state) ?? "";
@@ -420,16 +519,32 @@ async function bootstrap(): Promise<() => void> {
     rafId = requestAnimationFrame(render);
     const dt = Math.min(0.25, Math.max(0, (now - lastFrame) / 1000));
     lastFrame = now;
+    const visitor = online.launched && !online.hosting;
+    if (online.hosting && online.launched) {
+      const sharedScreen = screen === "settings" || screen === "guide" ? "pause" : screen;
+      if (sharedScreen !== "title" && sharedScreen !== "lobby") {
+        online.broadcast({ state, revision: worldRevision, screen: sharedScreen, arranging, carry }, now);
+      }
+    }
+    if (visitor && screen === "game") {
+      const frame = input.sampleInput(online.localId, 0);
+      if (frame.interact || frame.pickUp || now - lastOnlineInput >= 33) {
+        online.sendInput(frame);
+        lastOnlineInput = now;
+      }
+    }
     if (screen !== "game" && !sceneDirty) return;
     sceneDirty = false;
     const animationDt = settings.motion ? 0 : dt;
-    if (screen === "game") accumulator += dt;
+    if (!visitor && screen === "game") accumulator += dt;
     while (screen === "game" && accumulator >= FIXED_DT) {
       const oldPhase = state.phase;
       prevPositions = state.players.map(player => ({ ...player.position }));
       events.length = 0;
       notices.length = 0;
-      const inputs = state.players.map((player, index) => input.sampleInput(player.id, index));
+      const inputs = online.hosting && online.launched
+        ? [input.sampleInput(online.localId, 0), ...online.remoteInputs(now)]
+        : state.players.map((player, index) => input.sampleInput(player.id, index));
       if (inputs.some(current => current.confirm)) service();
       updateRun(state, inputs, FIXED_DT, runConfig, events, notices, arranging);
       if (arranging) arrangeInputs(inputs);
@@ -444,15 +559,13 @@ async function bootstrap(): Promise<() => void> {
       accumulator -= FIXED_DT;
       if (oldPhase !== state.phase && state.phase === "shop") {
         record();
-        saveCheckpoint(state);
         show("shop");
-      } else if (state.phase === "game_over") {
+      } else if (state.phase === "game_over" || state.phase === "chapter_complete") {
         record();
-        clearCheckpoint();
         show("results");
       }
     }
-    const ratio = Math.min(1, accumulator / FIXED_DT);
+    const ratio = visitor ? Math.min(1, (now - lastRemoteFrame) / 66) : Math.min(1, accumulator / FIXED_DT);
     for (const [index, player] of state.players.entries()) {
       views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, screen === "game" ? dt : 0, settings.motion);
     }
@@ -479,6 +592,7 @@ async function bootstrap(): Promise<() => void> {
     window.removeEventListener("resize", resize);
     window.removeEventListener("keydown", down);
     document.removeEventListener("visibilitychange", onVisibility);
+    online.stop();
     input.dispose();
     labels.dispose();
     ui.dispose();

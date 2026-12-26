@@ -1,14 +1,18 @@
 import { createIdleAppliance, releaseFinishedVessel, findStartableProcess, stepApplianceInteract, stepCooking, type CookingCatalog } from "./cooking";
+import {
+  addFurniture, ARRIVAL_GAP, canNavigate, CUSTOMER_PROGRESSION, expandStall, FINAL_DAY, isFurniture, LOSS_LIMIT,
+  POWER_UPS, serviceLimit, shopOffers, speedBonusPercent, type PowerUpId, type UpgradeId,
+} from "./chapter";
 import { getObject, getObjectAt, tileAtPosition } from "./grid";
 import { facedTile, findInteractionTarget } from "./interaction";
 import {
-  findContainerInsertion, findPickUpCandidate, findPlacementDestination, createIngredientItem, getCarriedItem, getContainerContents, getItem, getItemsOnObject, getItemsOnTile, getItemLabel,
+  findContainerInsertion, findPickUpCandidate, findPlacementDestination, createDishItem, createIngredientItem, getCarriedItem, getContainerContents, getItem, getItemsOnObject, getItemsOnTile, getItemLabel,
   stepPlayerLoadContainer, stepPlayerPickUp, stepPlayerPlaceItem,
   type ItemCatalog, type SurfaceCatalog,
 } from "./items";
 import { formatMessage, type MessageFormatter } from "./message";
 import { stepPlayerMovement } from "./movement";
-import { neighbors, routeMap, tileKey } from "./navigation";
+import { routeMap, tileKey } from "./navigation";
 import { moveObject } from "./placement";
 import type { RecipeDefinition } from "./recipes";
 import {
@@ -17,29 +21,14 @@ import {
 } from "./service";
 import type { ContainerItemState, DishType, GameEvent, GameState, GridPosition, IngredientType, ItemState, PlayerInput, PlayerState } from "./types";
 
-export const BLUEPRINTS = [
-  { id: "burner", name: "Copper burner", price: 45, category: "Kitchen", description: "Boiling, frying and assembly run 25% faster." },
-  { id: "timer", name: "Stove timer", price: 40, category: "Kitchen", description: "Adds 6 seconds to the window for rescuing hot food." },
-  { id: "stools", name: "Woven cushions", price: 35, category: "Dining", description: "Customers wait 25 extra seconds." },
-  { id: "tip_jar", name: "Tip jar", price: 45, category: "Dining", description: "Earn an extra ৳8 for every dish served." },
-  { id: "wash", name: "Rinse rack", price: 55, category: "Washing", description: "Washing at the sink takes 2 seconds instead of 3." },
-] as const;
-export type BlueprintId = typeof BLUEPRINTS[number]["id"];
-
-export const MODIFIERS = [
-  { id: "rush", name: "Iftar Rush", description: "One extra customer joins every service." },
-  { id: "gas", name: "Gas Shortage", description: "Cooking and assembly run 20% slower." },
-  { id: "friday", name: "Friday Rush", description: "Customers arrive closer together." },
-] as const;
-export type ModifierId = typeof MODIFIERS[number]["id"];
-
 export interface RunConfig {
   recipes: readonly RecipeDefinition[];
   processes: CookingCatalog;
   surfaces: SurfaceCatalog;
   items: ItemCatalog;
   supplies: Readonly<Record<string, IngredientType>>;
-  startingItems(): ItemState[];
+  startingItems(state?: RunState): ItemState[];
+  prepareDay?(state: RunState): void;
   message?: MessageFormatter;
 }
 
@@ -50,16 +39,27 @@ export interface RunEvent {
 
 export const WASH_SECONDS = 3;
 
-export function washDuration(state: Pick<RunState, "upgrades">): number {
-  return state.upgrades.includes("wash") ? 2 : WASH_SECONDS;
+export function washDuration(state: RunState): number {
+  if (state.cards.includes("first_wash") && !state.firstWashUsed) return .5;
+  const tier = [1,.80,.65][state.upgrades.sink ?? 0]!;
+  return WASH_SECONDS * tier * (state.cards.includes("quick_rinse") ? .85 : 1);
 }
 
 export interface RunState extends GameState {
   washing?: { sinkId: string; dishwareId: string; elapsed: number; active?: boolean };
   shiftStart?: { served: number; misses: number; revenue: number };
+  shiftSales: number;
+  shiftTips: number;
+  shiftBonus: number;
+  bonusPercent: number;
+  serviceResolvedAt?: number;
+  firstWashUsed: boolean;
+  bonusTeaId?: string;
+  discountUses: number;
+  reserved: GridPosition[];
   seed: number;
   rng: number;
-  phase: "preparation" | "service" | "shop" | "game_over";
+  phase: "preparation" | "service" | "shop" | "game_over" | "chapter_complete";
   day: number;
   money: number;
   revenue: number;
@@ -73,18 +73,18 @@ export interface RunState extends GameState {
   arrived: number;
   elapsed: number;
   itemSequence: number;
-  offers: BlueprintId[];
-  upgrades: BlueprintId[];
-  modifierOffers: ModifierId[];
-  modifiers: ModifierId[];
+  upgrades: Partial<Record<UpgradeId, number>>;
+  draftSize: number;
+  cards: PowerUpId[];
 }
 
 export function createRun(game: GameState, seed: number, relaxed: boolean): RunState {
   return {
     ...game, seed: seed >>> 0, rng: seed >>> 0, relaxed,
-    phase: "preparation", day: 1, money: 15, revenue: 0, served: 0, misses: 0,
+    phase: "preparation", day: 1, money: 0, revenue: 0, served: 0, misses: 0,
     customers: [], schedule: [], arrived: 0, elapsed: 0, itemSequence: 0,
-    offers: [], upgrades: [], modifierOffers: [], modifiers: [],
+    upgrades: {}, draftSize: 0, cards: [], discountUses: 0, reserved: [], firstWashUsed: false,
+    shiftSales: 0, shiftTips: 0, shiftBonus: 0, bonusPercent: 0,
   };
 }
 
@@ -111,29 +111,24 @@ export function startService(state: RunState, config: RunConfig): boolean {
   if (state.phase !== "preparation") return false;
   const menu = menuFor(state, config);
   if (menu.length === 0) return false;
-  const count = Math.min(7, state.day + 1) + Number(state.modifiers.includes("rush"));
-  const interval = (state.relaxed ? 47 : 39) - Math.min(14, (state.day - 1) * 2) - (state.modifiers.includes("friday") ? 8 : 0);
-  const canSeatPair = count > 1 && menu.some(recipe => recipe.resultDish !== menu[0]!.resultDish)
-    && sharedTableSeats(findSeats(state.grid, entranceOf(state.grid))).length > 0;
-  // Longer shifts get one pair in a seeded slot. On day one, a pair is an occasional opening.
-  const pairIndex = canSeatPair && (count > 2 || random(state) >= 0.6) ? Math.floor(random(state) * (count - 1)) : -1;
-  const opening = state.day <= 3 ? menu.filter(recipe => (recipe.unlockDay ?? 1) === state.day) : [];
-  const pickDish = (index: number, otherDish?: DishType): DishType => {
-    // Introduce a new recipe in its first wave when it fits the order.
-    const recipe = opening[index];
-    if (recipe && recipe.resultDish !== otherDish) return recipe.resultDish;
-    return sample(state, menu.filter(option => option.resultDish !== otherDish), 1)[0]!.resultDish;
-  };
-  state.schedule = [];
-  for (let at = 0.4; state.schedule.length < count; at += interval) {
-    const index = state.schedule.length;
-    const dish = pickDish(index);
-    if (index === pairIndex) {
-      state.schedule.push(...pairOrders(dish, pickDish(index + 1, dish), at, index + 1));
-    } else {
-      state.schedule.push({ at, dish });
+  const sizes = CUSTOMER_PROGRESSION[state.day - 1]!;
+  const pickParty = sample(state, sizes, sizes.length);
+  if (state.day === 1) pickParty.splice(0, pickParty.length, 1,1,...sample(state,[1,2] as const,2));
+  if (state.day === FINAL_DAY) {
+    const firstFour = pickParty.indexOf(4);
+    if (pickParty[firstFour + 1] === 4) {
+      const swap = firstFour + 2 < pickParty.length ? firstFour + 2 : firstFour - 1;
+      [pickParty[swap], pickParty[firstFour + 1]] = [pickParty[firstFour + 1]!, pickParty[swap]!];
     }
   }
+  const [minGap,maxGap] = ARRIVAL_GAP;
+  let at = 0;
+  state.schedule = pickParty.flatMap((size, group) => {
+    at += minGap + Math.floor(random(state) * (maxGap - minGap + 1));
+    return Array.from({ length: size }, () => ({
+      at, dish: menu[Math.floor(random(state) * menu.length)]!.resultDish, partyId: group + 1,
+    }));
+  });
   state.shiftStart = { served: state.served, misses: state.misses, revenue: state.revenue };
   state.phase = "service";
   state.arrived = 0;
@@ -175,7 +170,7 @@ export function beginPractice(state: RunState, config: RunConfig, withPair = fal
 }
 
 export function canCallCustomer(state: RunState): boolean {
-  if (state.phase !== "service") return false;
+  if (state.phase !== "service" || !state.practice) return false;
   if (state.practiceTableId) return state.arrived === state.schedule.length && state.customers.length === 0;
   return !state.customers.some(customer => customer.status === "waiting")
     && (!!state.schedule[state.arrived] || (state.practice === true && state.customers.length === 0));
@@ -210,40 +205,67 @@ function atEntrance(state: RunState, player: PlayerState): boolean {
   return tileKey(tile) === tileKey(entrance) || tileKey(facedTile(state.grid, player)) === tileKey(entrance);
 }
 
-export function buyBlueprint(state: RunState, id: BlueprintId): boolean {
-  const blueprint = BLUEPRINTS.find(card => card.id === id);
-  if (state.phase !== "shop" || !blueprint || !state.offers.includes(id)
-    || state.upgrades.includes(id) || state.money < blueprint.price) return false;
-  state.money -= blueprint.price;
-  state.upgrades.push(id);
+export function buyUpgrade(state: RunState, config: RunConfig, id: UpgradeId): boolean {
+  if (state.phase !== "preparation" || state.practice) return false;
+  const offer = shopOffers(state).find(entry => entry.id === id);
+  if (!offer || state.money < offer.price) return false;
+  if (isFurniture(id)) {
+    if (!addFurniture(state, id === "table" ? "table" : "stool")) return false;
+    if (state.cards.includes("furniture_discount") && state.discountUses < 2) state.discountUses++;
+  } else {
+    if (id === "expansion") expandStall(state);
+    state.upgrades[id] = (state.upgrades[id] ?? 0) + 1;
+    if (id === "plates" || id === "cups") {
+      const present = new Set(state.items.map(item => item.id));
+      state.items.push(...config.startingItems(state).filter(item => !present.has(item.id)
+        && item.kind === "container" && item.type === (id === "plates" ? "plate" : "cup")));
+    }
+  }
+  state.money -= offer.price;
   return true;
 }
 
-export function chooseModifier(state: RunState, id: ModifierId): void {
-  if (state.phase !== "shop" || !state.modifierOffers.includes(id)) return;
-  state.modifiers = [id];
-  state.modifierOffers = [];
+function eligiblePowerUps(state: RunState): PowerUpId[] {
+  return (Object.keys(POWER_UPS) as PowerUpId[]).filter(id =>
+    POWER_UPS[id].day <= state.day && !state.cards.includes(id));
+}
+
+export function choosePowerUp(state: RunState, slot: number): boolean {
+  if (state.phase !== "shop" || !Number.isInteger(slot) || slot < 0 || slot >= state.draftSize) return false;
+  const card = sample(state, eligiblePowerUps(state), state.draftSize)[slot]!;
+  state.cards.push(card);
+  state.draftSize = 0;
+  return true;
 }
 
 export function nextDay(state: RunState, config: RunConfig): boolean {
-  if (state.phase !== "shop" || state.modifierOffers.length > 0) return false;
-  // Stock follows the same station IDs, even in a player-arranged stall.
-  state.items = config.startingItems();
+  if (state.phase !== "shop" || state.draftSize > 0 || state.day >= FINAL_DAY) return false;
+  if (state.day === 5) state.misses = 0;
+  state.day++;
+  config.prepareDay?.(state);
+  state.items = config.startingItems(state);
   state.appliances = state.appliances.map(appliance => createIdleAppliance(appliance.id, appliance.objectId));
-  for (const player of state.players) {
+  const entrance = entranceOf(state.grid);
+  const reachable = routeMap(state.grid, entrance);
+  const spawns = state.grid.tiles.flat().filter(tile => tile.type === "floor" && reachable.has(tileKey(tile.position)))
+    .sort((a,b) => Math.hypot(a.position.x - entrance.x, a.position.y - entrance.y)
+      - Math.hypot(b.position.x - entrance.x, b.position.y - entrance.y));
+  for (const [index,player] of state.players.entries()) {
     player.heldItemId = null;
+    player.position = { ...(spawns[index]?.position ?? entrance) };
     delete player.velocity;
   }
   for (const row of state.grid.tiles) for (const tile of row) tile.itemIds.length = 0;
   delete state.washing;
   delete state.shiftStart;
+  delete state.serviceResolvedAt;
+  delete state.bonusTeaId;
+  state.firstWashUsed = false;
+  state.shiftSales = state.shiftTips = state.shiftBonus = state.bonusPercent = 0;
   state.customers = [];
   state.schedule = [];
-  state.elapsed = state.arrived = 0;
-  state.itemSequence = 0;
-  state.day++;
+  state.elapsed = state.arrived = state.itemSequence = 0;
   state.phase = "preparation";
-  state.offers = [];
   return true;
 }
 
@@ -255,6 +277,7 @@ export function arrangementTarget(state: RunState, player: PlayerState) {
 export function canArrange(state: RunState, objectId: string): boolean {
   const object = getObject(state.grid, objectId);
   return state.phase === "preparation" && !!object && object.type !== "ingredient_bin"
+    && object.type !== "bun_stand"
     && state.washing?.sinkId !== objectId
     && !state.appliances.some(appliance => appliance.objectId === objectId
       && (appliance.state === "preparing" || appliance.state === "cooking"));
@@ -264,14 +287,10 @@ export function canReposition(state: RunState, objectId: string, to: GridPositio
   if (!canArrange(state, objectId) || getItemsOnTile(state, to).length > 0
     || state.players.some(player => Math.abs(player.position.x - to.x) < 0.78 && Math.abs(player.position.y - to.y) < 0.78)) return false;
 
+  if (tileKey(to) === tileKey(entranceOf(state.grid))) return false;
+  if (state.reserved.some(position => tileKey(position) === tileKey(to))) return false;
   const grid = structuredClone(state.grid);
-  if (!moveObject(grid, objectId, to).valid) return false;
-  const entrance = entranceOf(grid);
-  const reachable = routeMap(grid, entrance);
-  const access = (position: GridPosition) => neighbors(position).some(tile => reachable.has(tileKey(tile)));
-  return Object.values(grid.objects).every(prop => prop.type === "stool" || access(prop.position))
-    && state.players.every(player => reachable.has(tileKey(tileAtPosition(grid, player.position))))
-    && findSeats(grid, entrance).length > 0;
+  return moveObject(grid, objectId, to).valid && canNavigate(grid, state.players, state.reserved);
 }
 
 export function reposition(state: RunState, objectId: string, to: GridPosition): boolean {
@@ -292,7 +311,7 @@ const STATIONS = {
   table: { label: "Table" }, wash_station: { label: "Wash station" },
   stove: { label: "Stove" }, fryer: { label: "Fryer" }, prep_counter: { label: "Prep counter" },
   ingredient_bin: { label: "Ingredient bin" }, trash_bin: { label: "Trash bin" },
-  cup_holder: { label: "Cup holder" },
+  cup_holder: { label: "Cup holder" }, dish_rack: { label: "Plate shelf" }, bun_stand: { label: "Bun stand" },
 };
 
 function isTeaGlass(item: GameState["items"][number]): item is ContainerItemState & { type: "cup" } {
@@ -315,6 +334,7 @@ export function pickupHint(state: RunState, player: PlayerState, config: RunConf
   const t = config.message ?? formatMessage;
   const target = findInteractionTarget(state.grid, player, STATIONS);
   const held = getCarriedItem(state, player);
+  if (target?.objectType === "bun_stand") return held ? null : t("Pick up {item}", { item: t("Butter Bun") });
   if (target?.objectType === "ingredient_bin") {
     const ingredient = config.supplies[target.objectId];
     if (!ingredient) return null;
@@ -351,6 +371,13 @@ function handlePickup(state: RunState, player: PlayerState, config: RunConfig, e
   const t = config.message ?? formatMessage;
   const held = getCarriedItem(state, player);
   const target = findInteractionTarget(state.grid, player, STATIONS);
+  if (target?.objectType === "bun_stand" && !held) {
+    const id = "bun-" + (++state.itemSequence);
+    state.items.push(createDishItem(id, "butter_bun", { type: "player", playerId: player.id }));
+    player.heldItemId = id;
+    events.push({ type: "ITEM_PICKED_UP", playerId: player.id, itemId: id, from: { type: "object", objectId: target.objectId } });
+    return;
+  }
   if (target?.objectType === "ingredient_bin") {
     const ingredient = availableSupply(state, config, target.objectId);
     if (!held && ingredient) {
@@ -377,7 +404,9 @@ function handlePickup(state: RunState, player: PlayerState, config: RunConfig, e
   } else {
     if (target?.objectType === "wash_station") return;
     const destination = findPlacementDestination(state, player, config.surfaces);
-    if (target?.objectType === "cup_holder" && (!isTeaGlass(held) || dishwareNeedsWash(state, held))) {
+    if (target?.objectType === "dish_rack" && (held.kind !== "container" || held.type !== "plate" || dishwareNeedsWash(state, held))) {
+      notices.push({ type: "notice", text: t("Only clean, empty plates go on the shelf.") });
+    } else if (target?.objectType === "cup_holder" && (!isTeaGlass(held) || dishwareNeedsWash(state, held))) {
       notices.push({ type: "notice", text: t(isTeaGlass(held) ? "Only clean, empty glasses go in the holder." : "The cup holder is for tea glasses.") });
     } else if (destination?.type === "object") {
       stepPlayerPlaceItem(state, player, config.surfaces, events);
@@ -411,8 +440,8 @@ export function interactionHint(state: RunState, player: PlayerState, config: Ru
   const held = getCarriedItem(state, player);
   const portion = readyPortion(state, player, config);
   if (portion) return t("Fill with {item}", { item: t(getItemLabel(portion.food, config.items)) });
-  if (faced?.objectType === "table" && held?.kind === "container") {
-    const dish = getContainerContents(state, held.id)[0];
+  if (faced?.objectType === "table" && held) {
+    const dish = held.kind === "dish" ? held : getContainerContents(state, held.id)[0];
     if (dish?.kind === "dish" && state.customers.some(customer => customer.tableId === faced.objectId
       && customer.status === "ordering" && customer.dish === dish.type)) return t("Serve {item}", { item: t(getItemLabel(dish, config.items)) });
   }
@@ -443,9 +472,17 @@ function serviceInteraction(
   const held = getCarriedItem(state, player);
   const portion = readyPortion(state, player, config);
   if (portion) {
-    portion.food.location = { type: "container", containerId: portion.serving.id };
-    events.push({ type: "ITEM_INSERTED_INTO_CONTAINER", itemId: portion.food.id, containerId: portion.serving.id });
-    if (portion.appliance) releaseFinishedVessel(portion.appliance, events);
+    const destination = { type: "container", containerId: portion.serving.id } as const;
+    const double = state.bonusTeaId === portion.food.id;
+    const food = double ? createDishItem("pour-" + (++state.itemSequence), portion.food.type, destination) : portion.food;
+    if (double) {
+      state.bonusTeaId = "";
+      state.items.push(food);
+    } else {
+      food.location = destination;
+      if (portion.appliance) releaseFinishedVessel(portion.appliance, events);
+    }
+    events.push({ type: "ITEM_INSERTED_INTO_CONTAINER", itemId: food.id, containerId: portion.serving.id });
     return true;
   }
   if (faced.objectType === "wash_station") {
@@ -474,13 +511,20 @@ function serviceInteraction(
     notices.push({ type: "notice", text: t("Scraps discarded") });
     return true;
   }
-  if (faced.objectType === "table" && held?.kind === "container" && state.phase === "service") {
-    const dish = getContainerContents(state, held.id)[0];
+  if (faced.objectType === "table" && held && state.phase === "service") {
+    const dish = held.kind === "dish" ? held : getContainerContents(state, held.id)[0];
     if (dish?.kind !== "dish") return false;
     const recipe = config.recipes.find(candidate => candidate.resultDish === dish.type);
     const customer = state.customers.find(other => other.tableId === faced.objectId
       && other.status === "ordering" && other.dish === dish.type);
     if (customer && recipe && serveOrder(state, player, customer, recipe)) {
+      const party = partyMembers(state, customer);
+      if (party.length > 1 && state.cards.includes("keep_posted") && party.filter(member => member.status === "served").length === 1) {
+        for (const member of party) {
+          member.patience += 8;
+          member.maxPatience += 8;
+        }
+      }
       notices.push({ type: "served", text: t("{item} served", { item: t(recipe.name) }) });
     } else {
       notices.push({ type: "notice", text: t("Try the customer with the matching order.") });
@@ -510,6 +554,7 @@ function stepWashing(state: RunState, dt: number, config: RunConfig, notices: Ru
   }
   wash.elapsed += dt;
   if (wash.elapsed + 1e-9 < washDuration(state)) return;
+  state.firstWashUsed = true;
   rinseVessel(state, dishware);
   delete dishware.inUse;
   delete state.washing;
@@ -518,6 +563,7 @@ function stepWashing(state: RunState, dt: number, config: RunConfig, notices: Ru
 }
 
 function releaseDishware(state: RunState, customer: Customer, consumed: boolean): void {
+  if (customer.handFoodId) state.items = state.items.filter(item => item.id !== customer.handFoodId);
   const vessel = customer.dishwareId ? getItem(state, customer.dishwareId) : undefined;
   if (vessel?.kind !== "container") return;
   if (consumed) emptyVessel(state, vessel);
@@ -529,30 +575,69 @@ function finishCustomer(state: RunState, customer: Customer, config: RunConfig, 
   const t = config.message ?? formatMessage;
   releaseDishware(state, customer, true);
   const price = config.recipes.find(recipe => recipe.resultDish === customer.dish)?.price ?? 0;
-  const amount = price + (state.upgrades.includes("tip_jar") ? 8 : 0);
+  const tip = customer.dish === "butter_bun" && state.cards.includes("bun_basket") ? 3 : 0;
+  const amount = price + tip;
   if (state.practice) {
     notices.push({ type: "notice", text: t("Practice order complete") });
     return;
   }
+  state.shiftSales += price;
+  state.shiftTips += tip;
   state.money += amount;
   state.revenue += amount;
   state.served++;
   notices.push({ type: "paid", text: t("+{amount} ৳ · Order paid", { amount }) });
 }
 
+function partyMembers(state: RunState, customer: Customer): Customer[] {
+  return customer.partyId === undefined ? [customer] : state.customers.filter(other => other.partyId === customer.partyId);
+}
+
+function payPartyTip(state: RunState, party: Customer[]): void {
+  if (state.practice) return;
+  const tip = (state.cards.includes("full_table") && party.length >= 3 ? 8 : 0)
+    + (state.cards.includes("tea_regular") && party.some(member => member.dish === "lal_cha" || member.dish === "dudh_cha") ? 3 : 0);
+  state.shiftTips += tip;
+  state.money += tip;
+  state.revenue += tip;
+}
+
+function loseParty(state: RunState, notices: RunEvent[], config: RunConfig, count = 1): void {
+  if (!count) return;
+  state.misses = Math.min(LOSS_LIMIT, state.misses + count);
+  const t = config.message ?? formatMessage;
+  notices.push({ type: "missed", text: t("Groups lost · {misses} of 3", { misses: state.misses }) });
+  if (state.misses >= LOSS_LIMIT) state.phase = "game_over";
+}
+
+function closeShift(state: RunState, config: RunConfig, notices: RunEvent[]): void {
+  const perfect = state.shiftStart?.misses === state.misses;
+  const baseBonus = perfect ? speedBonusPercent(state.day, state.elapsed) : 0;
+  state.bonusPercent = baseBonus + (baseBonus > 0 && state.cards.includes("rush_bonus") ? 5 : 0);
+  state.shiftBonus = Math.round(state.shiftSales * state.bonusPercent / 100);
+  state.money += state.shiftBonus;
+  state.revenue += state.shiftBonus;
+  state.phase = state.day === FINAL_DAY ? "chapter_complete" : "shop";
+  state.draftSize = state.day < FINAL_DAY ? Math.min(3, eligiblePowerUps(state).length) : 0;
+  notices.push({ type: "phase", text: (config.message ?? formatMessage)("Service complete") });
+}
+
 function stepService(state: RunState, dt: number, config: RunConfig, notices: RunEvent[]): void {
   const t = config.message ?? formatMessage;
-  state.elapsed += dt;
   const entrance = entranceOf(state.grid);
+  const previous = state.elapsed;
+  if (state.serviceResolvedAt === undefined) state.elapsed += dt;
+  const patience = [120,90,82,78][Math.min(4, Math.max(1,state.players.filter(player => player.isActive).length)) - 1]!;
+  const queuePatience = patience + (state.cards.includes("patient_queue") ? 15 : 0);
+  const seatPatience = patience + (state.cards.includes("regulars") ? 12 : 0);
   const arrived = state.arrived;
+
   let arrival = state.schedule[state.arrived];
-  while (arrival && state.elapsed >= arrival.at) {
-    const patience = Math.max(65, (state.relaxed ? 230 : 165) - (state.day - 1) * 11)
-      + (state.upgrades.includes("stools") ? 25 : 0);
+  while (arrival && state.elapsed + 1e-9 >= arrival.at) {
     state.customers.push({
-      id: state.arrived + 1, position: { ...entrance }, facing: Math.PI, status: "waiting",
+      id: state.arrived + 1, position: { x: entrance.x, y: entrance.y + 1 }, facing: Math.PI, status: "waiting",
       ...(arrival.partyId === undefined ? {} : { partyId: arrival.partyId }),
-      dish: arrival.dish, patience, maxPatience: patience, tableId: null, seatId: null, approach: null,
+      dish: arrival.dish, patience: queuePatience, maxPatience: queuePatience, tableId: null, seatId: null, approach: null,
       route: [], eatingTime: 0, dishwareId: null,
     });
     state.arrived++;
@@ -561,38 +646,38 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
   if (state.arrived > arrived) {
     notices.push({ type: "arrive", text: t(state.arrived - arrived === 1 ? "A customer has arrived" : "Customers have arrived together") });
   }
-  const waiting = state.customers.filter(customer => customer.status === "waiting");
-  if (waiting.length > 0) {
+
+  const queue = state.customers.filter(customer => customer.status === "waiting");
+  queue.forEach((customer, i) => {
+    customer.position = { x: entrance.x + (i % 4 - 1.5) * .55, y: entrance.y + .8 + Math.floor(i / 4) * .55 };
+  });
+  if (queue.length) {
     const seats = findSeats(state.grid, entrance);
     const availableSeats = state.practiceTableId ? seats.filter(seat => seat.table.id === state.practiceTableId) : seats;
-    const processed = new Set<number>();
-    for (const customer of waiting) {
-      const partyId = customer.partyId ?? customer.id;
-      if (processed.has(partyId)) continue;
-      processed.add(partyId);
-      const party = customer.partyId === undefined ? [customer] : waiting.filter(other => other.partyId === partyId);
-      assignPartySeats(state, state.customers, party, availableSeats);
+    for (const customer of queue) {
+      if (customer.status !== "waiting") continue;
+      const party = partyMembers(state, customer);
+      if (party[0] === customer) assignPartySeats(state, state.customers, party, availableSeats);
     }
   }
-  const readyToEat = state.customers.filter(customer => customer.status === "served" && (
-    customer.partyId === undefined || state.customers.every(other =>
-      other.partyId !== customer.partyId || other.status === "served")
-  ));
-  for (const customer of readyToEat) {
-    customer.status = "eating";
-    customer.eatingTime = CUSTOMER_MEAL_SECONDS;
+  for (const customer of state.customers) {
+    if (customer.status === "served" && partyMembers(state, customer).every(member => member.status === "served" || member.status === "eating")) {
+      customer.status = "eating";
+      customer.eatingTime = CUSTOMER_MEAL_SECONDS;
+    }
   }
 
   for (const customer of state.customers) {
     switch (customer.status) {
       case "waiting":
-        if (!state.practice) customer.patience -= dt;
+        if (!state.practice) customer.patience -= state.elapsed - Math.max(previous, state.schedule[customer.id - 1]?.at ?? previous);
         break;
       case "walking":
         if (followRoute(customer, dt * 2.45)) {
           const table = customer.tableId ? getObject(state.grid, customer.tableId) : undefined;
           if (table) customer.facing = Math.atan2(table.position.x - customer.position.x, table.position.y - customer.position.y);
           customer.status = "ordering";
+          customer.patience = customer.maxPatience = seatPatience;
         }
         break;
       case "ordering":
@@ -601,73 +686,71 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
       case "served":
         break;
       case "eating": {
-        const previous = customer.eatingTime;
+        const before = customer.eatingTime;
         customer.eatingTime -= dt;
         const sipEnd = CUSTOMER_MEAL_SECONDS - CUSTOMER_SIP_END;
-        if (previous > sipEnd && customer.eatingTime <= sipEnd) {
+        if (before > sipEnd && customer.eatingTime <= sipEnd) {
           const glass = customerGlass(state, customer);
           if (glass) emptyVessel(state, glass);
         }
-        if (customer.eatingTime <= 0) {
+        if (customer.eatingTime <= 1e-9) {
+          const party = partyMembers(state, customer);
           finishCustomer(state, customer, config, notices);
           sendToExit(state.grid, customer, entrance);
+          if (party.every(member => member.status === "leaving")) payPartyTip(state, party);
         }
         break;
       }
-      case "leaving": {
-        const reachedExit = followRoute(customer, dt * 2.7);
-        if (reachedExit || (customer.approach && Math.hypot(customer.position.x - customer.approach.x, customer.position.y - customer.approach.y) < 0.25)) {
+      case "leaving":
+        if (followRoute(customer, dt * 2.7) || (customer.approach &&
+          Math.hypot(customer.position.x - customer.approach.x, customer.position.y - customer.approach.y) < .25)) {
           customer.seatId = null;
         }
         break;
-      }
     }
   }
 
   for (const customer of state.customers) {
-    if ((customer.status !== "ordering" && customer.status !== "waiting") || customer.patience > 0) continue;
-    const party = customer.partyId === undefined ? [customer]
-      : state.customers.filter(other => other.partyId === customer.partyId && other.status !== "leaving");
-    const missed = party.filter(member => member.dishwareId === null).length;
-    for (const member of party) {
+    if ((customer.status !== "ordering" && customer.status !== "waiting") || customer.patience > 1e-9) continue;
+    for (const member of partyMembers(state, customer)) {
       releaseDishware(state, member, false);
       sendToExit(state.grid, member, entrance);
     }
-    state.misses = Math.min(3, state.misses + missed);
-    notices.push({ type: "missed", text: t(party.length > 1 ? "A pair left · {misses} of 3 missed" : "A customer left · {misses} of 3 missed", { misses: state.misses }) });
-    if (state.misses >= 3) {
-      state.phase = "game_over";
-      return;
-    }
+    loseParty(state, notices, config);
+    if (state.misses >= LOSS_LIMIT) return;
   }
 
-  const atExit = new Set(state.customers
-    .filter(customer => customer.status === "leaving" && customer.route.length === 0)
-    .map(customer => customer.id));
-  // A guest with the shorter route waits by the doorway until their partner catches up.
-  state.customers = state.customers.filter(customer => !atExit.has(customer.id) || (
-    customer.partyId !== undefined && state.customers.some(other =>
-      other.partyId === customer.partyId && !atExit.has(other.id))
-  ));
-  if (!state.practice && state.arrived === state.schedule.length && state.customers.length === 0) {
-    state.phase = "shop";
-    state.offers = sample(state, BLUEPRINTS.filter(card => !state.upgrades.includes(card.id)).map(card => card.id), 3);
-    if (state.day % 3 === 0) {
-      state.modifierOffers = sample(state, MODIFIERS.filter(card => !state.modifiers.includes(card.id)).map(card => card.id), 2);
-    }
-    notices.push({ type: "phase", text: t("Service complete") });
-  }
-}
+  state.customers = state.customers.filter(customer => customer.status !== "leaving" || customer.route.length > 0
+    || partyMembers(state, customer).some(other => other.route.length > 0));
+  if (state.practice) return;
 
-export function cookingTimeScale(state: RunState): number {
-  return (state.upgrades.includes("burner") ? 1.25 : 1) * (state.modifiers.includes("gas") ? 0.8 : 1);
+  if (state.serviceResolvedAt === undefined && state.elapsed + 1e-9 >= serviceLimit(state.day)) {
+    const unfinished = new Set(state.customers.filter(customer => customer.status !== "leaving")
+      .map(customer => customer.partyId ?? customer.id));
+    for (const order of state.schedule.slice(state.arrived)) if (order.partyId !== undefined) unfinished.add(order.partyId);
+    for (const customer of state.customers) {
+      if (customer.status === "leaving") continue;
+      releaseDishware(state, customer, false);
+      sendToExit(state.grid, customer, entrance);
+    }
+    loseParty(state, notices, config, unfinished.size);
+    if (state.misses < LOSS_LIMIT) closeShift(state, config, notices);
+  } else if (state.arrived === state.schedule.length && state.customers.every(customer => customer.status === "leaving")) {
+    // Score the serving time, then let the final party walk out before opening the ledger.
+    state.serviceResolvedAt ??= state.elapsed;
+    if (state.customers.length === 0) closeShift(state, config, notices);
+  }
 }
 
 export function activeCookingCatalog(state: RunState, config: RunConfig): CookingCatalog {
-  if (!state.upgrades.includes("timer")) return config.processes;
-  return Object.fromEntries(Object.entries(config.processes).map(([id, process]) => [
-    id, process.canBurn === false ? process : { ...process, readyDuration: process.readyDuration + 6 },
-  ]));
+  const chula = [1,.85,.75][state.upgrades.chula ?? 0]!;
+  const hotKettle = state.cards.includes("hot_kettle") ? .85 : 1;
+  const fryCook = state.cards.includes("fry_cook") ? .80 : 1;
+  if (chula === 1 && hotKettle === 1 && fryCook === 1) return config.processes;
+  return Object.fromEntries(Object.entries(config.processes).map(([id, process]) => {
+    const scale = chula * (process.applianceTypes.includes("fryer") ? fryCook : hotKettle);
+    return [id, { ...process, preparationDuration: process.preparationDuration * scale, cookingDuration: process.cookingDuration * scale }];
+  }));
 }
 
 export function updateRun(
@@ -675,6 +758,7 @@ export function updateRun(
   events: GameEvent[], notices: RunEvent[], rearranging = false,
 ): void {
   if (state.phase !== "preparation" && state.phase !== "service") return;
+  if (state.phase === "service" && !state.practice && state.serviceResolvedAt === undefined) dt = Math.min(dt, Math.max(0, serviceLimit(state.day) - state.elapsed));
   const cooking = activeCookingCatalog(state, config);
   let washingHeld = false;
   for (const input of inputs) {
@@ -715,7 +799,13 @@ export function updateRun(
     if (state.washing) state.washing.active = false;
     return;
   }
-  stepCooking(state, dt * cookingTimeScale(state), cooking, events);
+  const firstEvent = events.length;
+  stepCooking(state, dt, cooking, events);
+  if (state.bonusTeaId === undefined && state.cards.includes("second_pour")) {
+    const tea = events.slice(firstEvent).find(event => event.type === "DISH_CREATED"
+      && (event.dishType === "lal_cha" || event.dishType === "dudh_cha"));
+    if (tea?.type === "DISH_CREATED") state.bonusTeaId = tea.dishId;
+  }
   if (state.washing) {
     state.washing.active = washingHeld;
     if (washingHeld) stepWashing(state, dt, config, notices);

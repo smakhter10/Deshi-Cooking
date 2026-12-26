@@ -23,15 +23,22 @@ const checks = colorMaterial("Checked lungi", 0xffffff, { vertexColors: true });
 const checkColors = [0x70485e, 0x876174, 0x755069, 0xb08b92].map(hex => new THREE.Color(hex).toArray());
 
 function checkedLungi(parent, sections) {
-  const vertices = [], colors = [];
-  const columns = 16;
+  const vertices = [], colors = [], normals = [];
+  const columns = 32;
+  const point = (row, col) => {
+    const [y,width,depth] = sections[row];
+    const angle = col / columns * Math.PI * 2;
+    const fold = Math.cos(angle * 6)*.003 + Math.sin(angle * 3)*.002;
+    return new THREE.Vector3(Math.cos(angle)*(width+fold),y,Math.sin(angle)*(depth+fold));
+  };
   for (let row = 1; row < sections.length; row++) {
     for (let col = 0; col < columns; col++) {
-      const color = checkColors[(row % 2) * 2 + (col % 2)];
+      const color = checkColors[(row % 2) * 2 + (Math.floor(col/2) % 2)];
       for (const [r,c] of [[row-1,col],[row,col],[row-1,col+1],[row-1,col+1],[row,col],[row,col+1]]) {
-        const [y,width,depth] = sections[r];
-        const angle = c / columns * Math.PI * 2;
-        vertices.push(Math.cos(angle)*width,y,Math.sin(angle)*depth);
+        const around = point(r,c+1).sub(point(r,c-1));
+        const up = point(Math.min(r+1,sections.length-1),c).sub(point(Math.max(0,r-1),c));
+        vertices.push(...point(r,c).toArray());
+        normals.push(...up.cross(around).normalize().toArray());
         colors.push(...color);
       }
     }
@@ -39,7 +46,7 @@ function checkedLungi(parent, sections) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
   geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
-  geometry.computeVertexNormals();
+  geometry.setAttribute("normal",new THREE.Float32BufferAttribute(normals,3));
   part(parent,checks,geometry);
 }
 
@@ -53,14 +60,17 @@ function guestRig(isWoman) {
   const torso = joint(hips,"Torso");
   const head = joint(torso,"Head",0,isWoman ? .395 : .411);
   const width = isWoman ? .152 : .179;
-  loft(torso,shirt,[[-.014,.121,.082],[.081,.118,.088],[.19,width*.87,.099],[.31,width,.085],[.365,width*.86,.075],[.395,.061,.052]]);
+  loft(torso,shirt,[[-.014,.121,.082],[.081,.118,.088],[.19,width*.87,.099],[.31,width,.085],[.350,width*.93,.079],
+    [.376,width*.66,.064],[.395,.061,.052]],24);
   loft(hips,shirt,[[-.219,.151,.109],[-.191,.155,.115],[-.087,.139,.098],[.038,.124,.085]]);
   oval(torso,skin,0,.394,.006,.055,.063,.055);
   line(torso,cuff,[[-.063,.381,.052],[-.034,.334,.075],[.001,.327,.089],[.032,.336,.077],[.062,.382,.056]],.006);
 
   const headWidth = isWoman ? .104 : .113;
-  loft(head,skin,[[.006,.031,.034,.025],[.027,.069,.051,.026],[.073,headWidth*.87,.074,.019],
-    [.132,headWidth,.09,.009],[.179,headWidth,.090,-.002],[.222,headWidth*.77,.071,-.015],[.247,.018,.022,-.012]],24);
+  loft(head,skin,[[.006,.030,.033,.024],[.019,.051,.045,.026],[.036,.071,.058,.025],
+    [.063,headWidth*.84,.071,.021],[.095,headWidth*.96,.082,.016],[.133,headWidth,.089,.009],
+    [.169,headWidth,.091,0],[.197,headWidth*.93,.085,-.007],
+    [.222,headWidth*.77,.071,-.015],[.247,.018,.022,-.012]],32);
   for (const sign of [-1,1]) {
     oval(head,skin,sign*(headWidth-.006),.108,-.001,.023,.032,.021);
     if (isWoman) {
@@ -72,9 +82,13 @@ function guestRig(isWoman) {
   const highlight = isWoman ? darkHairLight : silver;
   oval(head,hairstyle,0,.185,-.031,headWidth+.007,.080,.091);
   oval(head,hairstyle,0,.119,-.060,headWidth*.90,.065,.064);
-  for (let i=0;i<5;i++) {
-    const tuft = oval(head,i%2 ? hairstyle : highlight,-.07+i*.035,.207+Math.sin(i*.73)*.019,.011,.035,.049,.061);
-    tuft.rotation.z = isWoman ? .51 : -.35;
+  for (const [i,[x,y,z,w,h,d]] of [
+    [-.076,.210,.031,.036,.027,.048],[-.043,.232,.033,.042,.029,.052],
+    [-.005,.239,.036,.041,.029,.049],[.034,.235,.022,.040,.029,.057],
+    [.071,.215,.014,.034,.028,.049],[-.043,.240,-.032,.048,.027,.060],
+    [.035,.237,-.035,.047,.026,.058],
+  ].entries()) {
+    oval(head,i===1 || i===4 ? highlight : hairstyle,x,y,z,w,h,d).rotation.z = isWoman ? .46 : -.31;
   }
 
   let braid, wrap;
@@ -86,10 +100,21 @@ function guestRig(isWoman) {
     }
     oval(braid,scarf,-.036,-.196,-.023,.019,.008,.018);
     oval(braid,hair,-.039,-.219,-.023,.016,.023,.019);
-    for (let i=0;i<3;i++) {
-      line(torso,i===0 ? scarfTrim : scarf,[[-.10,.374-i*.011,-.048],[-.109,.33-i*.015,.048],
-        [-.05,.277-i*.017,.097],[.034,.277-i*.019,.104],[.102,.337-i*.012,.053],[.083,.382-i*.01,-.032]], .021);
+    const scarfPath = new THREE.CatmullRomCurve3(
+      [[-.096,.353,-.060],[-.114,.303,.048],[-.057,.251,.106],[.024,.249,.110],
+        [.094,.306,.064],[.084,.364,-.040]].map(point => new THREE.Vector3(...point)));
+    const scarfFront = new THREE.PlaneGeometry(1,1,24,6);
+    const front = scarfFront.getAttribute("position");
+    for (let i=0;i<front.count;i++) {
+      const t = front.getX(i) + .5;
+      const v = front.getY(i);
+      const center = scarfPath.getPoint(t);
+      const width = .057 + .017 * Math.sin(t*Math.PI);
+      front.setXYZ(i,center.x,center.y + v*width,center.z + .009*(1-4*v*v) + .004*Math.sin(v*17));
     }
+    scarfFront.computeVertexNormals();
+    part(torso,scarf,scarfFront);
+    line(torso,scarfTrim,scarfPath.getPoints(16).map(({x,y,z}) => [x,y-.030,z-.002]),.004);
     const drape = part(torso,scarf,new THREE.PlaneGeometry(.14,.46,3,8),-.098,.174,-.091);
     const fabric = drape.geometry.getAttribute("position");
     for (let i=0;i<fabric.count;i++) {
@@ -104,7 +129,8 @@ function guestRig(isWoman) {
     oval(head,grey,-.080,.071,-.022,.028,.054,.054);
     oval(head,grey,.080,.071,-.022,.028,.054,.054);
     // The grey beard follows the jaw below the blank face.
-    loft(head,grey,[[.005,.026,.022,.020],[.016,.058,.036,.029],[.034,.079,.043,.039],[.047,.069,.037,.036]],20);
+    loft(head,grey,[[.002,.020,.025,.019],[.009,.039,.035,.027],[.018,.061,.042,.033],
+      [.029,.073,.045,.037],[.042,.079,.042,.036],[.053,.071,.038,.031]],28);
     line(torso,ochreShadow,[[.001,.328,.103],[.001,.274,.104],[.001,.204,.104]],.006);
     for (const y of [.312,.273,.234]) oval(torso,ochreTrim,.011,y,.104,.006,.006,.005);
     wrap = joint(hips,"LungiDrape",0,-.124,0);
@@ -119,18 +145,21 @@ function guestRig(isWoman) {
     const thigh = joint(hips,"Thigh"+side,sign*.08,0,0);
     loft(thigh,pants,[[-.314,.047,.046],[-.277,.065,.063],[-.142,.078,.069],[-.035,.075,.069],[.026,.048,.043]]);
     const shin = joint(thigh,"Shin"+side,0,-upperLeg,0);
+    oval(shin,pants,0,.007,0,.056,.051,.056);
     loft(shin,pants,[[-.239,.042,.040],[-.213,.05,.049],[-.131,.056,.052],[-.047,.058,.054],[.033,.042,.044]]);
     const foot = joint(shin,"Foot"+side,0,-lowerLeg,0);
     oval(foot,skin,0,.028,0,.041,.049,.037);
     oval(foot,sole,0,-.065,.035,.049,.014,.080);
     oval(foot,skin,0,-.043,.045,.045,.022,.072);
-    line(foot,sandal,[[-.041,-.04,.051],[0,-.023,.039],[.041,-.04,.051]],.011);
-    line(foot,sandal,[[-.039,-.037,.071],[0,-.019,.075],[.039,-.037,.071]],.009);
+    line(foot,sandal,[[-.042,-.046,.060],[-.030,-.023,.055],[0,-.016,.054],
+      [.030,-.023,.055],[.042,-.046,.060]],.016);
     legs.push({thigh,shin,foot});
 
     const arm = joint(torso,"UpperArm"+side,sign*(width-.005),.330,0);
-    loft(arm,shirt,[[-.146,.039,.039],[-.112,.048,.051],[-.051,.056,.052],[.019,.048,.045],[.038,.024,.026]]);
-    loft(arm,cuff,[[-.149,.040,.038],[-.132,.048,.047],[-.119,.047,.046]]);
+    oval(arm,shirt,-sign*.020,.009,0,.059,.050,.051);
+    loft(arm,shirt,[[-.146,.039,.039],[-.112,.048,.051],[-.051,.056,.052],
+      [.008,.055,.049],[.035,.039,.039],[.051,.019,.021]],24);
+    loft(arm,cuff,[[-.151,.039,.039],[-.147,.045,.045],[-.127,.049,.050],[-.118,.045,.046]],20);
     loft(arm,skin,[[-.196,.027,.029],[-.170,.034,.034],[-.14,.037,.034]]);
     const elbow=joint(arm,"Forearm"+side,0,-.18,0);
     oval(elbow,skin,0,-.009,0,.034,.039,.033);
@@ -157,7 +186,14 @@ function seatedPose(joints, name) {
   pose(joints.torso,reach ? .39 : sip ? .04 : .10, reach ? -.09 : 0);
   pose(joints.head,reach ? -.17 : sip ? -.14 : -.04);
   pose(joints.braid,reach ? -.13 : 0);
-  pose(joints.wrap,-.88);
+  if (joints.wrap) {
+    pose(joints.wrap,-1.10);
+    // Keep the wrap over the lap as the knees rise into the seated pose.
+    tracks.push(
+      new THREE.VectorKeyframeTrack("LungiDrape.position",[0,1],[0,-.062,.009,0,-.062,.009]),
+      new THREE.VectorKeyframeTrack("LungiDrape.scale",[0,1],[1.15,1.15,1.08,1.15,1.15,1.08]),
+    );
+  }
   for(const {thigh,shin,foot} of joints.legs) {
     pose(thigh,-1.07);
     pose(shin,1.12);
@@ -178,7 +214,11 @@ for (const [name,isWoman] of [["guest-indigo",true],["guest-ochre",false]]) {
   // Include the drape's upright orientation so seated and walking clips can blend.
   if (joints.wrap) {
     for (const clip of clips.slice(0,2)) {
-      clip.tracks.push(new THREE.QuaternionKeyframeTrack("LungiDrape.quaternion",[0,1],[0,0,0,1,0,0,0,1]));
+      clip.tracks.push(
+        new THREE.QuaternionKeyframeTrack("LungiDrape.quaternion",[0,1],[0,0,0,1,0,0,0,1]),
+        new THREE.VectorKeyframeTrack("LungiDrape.position",[0,1],[0,-.124,0,0,-.124,0]),
+        new THREE.VectorKeyframeTrack("LungiDrape.scale",[0,1],[1,1,1,1,1,1]),
+      );
     }
   }
   await exportRig(joints.rig,clips,new URL("../public/assets/models/" + name + ".glb",import.meta.url));

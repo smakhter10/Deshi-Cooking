@@ -3,27 +3,31 @@ import { createContainerItem, type ItemCatalog } from "../core/items";
 import { placeObject } from "../core/placement";
 import { createGrid, setTileType } from "../core/grid";
 import { createPlayer } from "../core/player";
-import type { GridObject, IngredientType } from "../core/types";
+import type { GridObject, GridState, IngredientType } from "../core/types";
 import { createPrototypeAppliances } from "./appliances";
 import { PROTOTYPE_INTERACTABLES } from "./interactables";
 import { PROTOTYPE_ITEMS, PROTOTYPE_SURFACES, type SurfaceDefinition } from "./items";
 import { PROTOTYPE_RECIPES } from "./recipes";
-import { createRun, type RunConfig } from "../core/run";
+import { createRun, type RunConfig, type RunState } from "../core/run";
 
+const dudh = PROTOTYPE_RECIPES.dudh_cha!;
 export const RECIPES = {
-  ...PROTOTYPE_RECIPES,
+  lal_cha: { ...PROTOTYPE_RECIPES.lal_cha!, price: 10 },
+  dudh_cha: {
+    ...dudh, price: 15, requiredIngredients: ["water", "tea_leaves", "milk"],
+    preparationSteps: dudh.preparationSteps.map(step => step.type === "combine"
+      ? { ...step, ingredients: ["water", "tea_leaves", "milk"] } : step),
+  },
   butter_bun: {
-    id: "butter_bun", name: "Butter Bun", unlockDay: 2, price: 35,
-    requiredIngredients: ["bun", "butter"],
-    preparationSteps: [{ type: "assemble", ingredients: ["bun", "butter"], station: "prep_counter", duration: 4 }],
-    servingContainer: "plate", resultDish: "butter_bun",
-    timings: { preparationDuration: 0.7, readyDuration: 1, burnDuration: 1 },
+    id: "butter_bun", name: "Butter Bun", unlockDay: 4, price: 20,
+    requiredIngredients: [], preparationSteps: [], servingContainer: null, resultDish: "butter_bun",
+    timings: { preparationDuration: 0, readyDuration: 0, burnDuration: 1 },
   },
   singara: {
-    id: "singara", name: "Singara", unlockDay: 3, price: 25,
-    requiredIngredients: ["raw_singara", "cooking_oil"],
+    id: "singara", name: "Singara", unlockDay: 6, price: 25,
+    requiredIngredients: ["premade_dough", "potato"],
     preparationSteps: [
-      { type: "combine", ingredients: ["raw_singara", "cooking_oil"] },
+      { type: "combine", ingredients: ["premade_dough", "potato"] },
       { type: "fry", appliance: "fryer", container: "cooking_pot", duration: 13.5 },
       { type: "pour", container: "plate" },
     ],
@@ -32,17 +36,16 @@ export const RECIPES = {
   },
 } satisfies Readonly<Record<string, RecipeDefinition>>;
 
-const TEA_RECIPES = PROTOTYPE_RECIPES;
-const PROCESSES = buildCookingProcessesFromRecipes(TEA_RECIPES);
+const PROCESSES = buildCookingProcessesFromRecipes(RECIPES);
 const { cup, plate, cooking_pot } = PROTOTYPE_ITEMS.containers;
 export const ITEMS: ItemCatalog = {
   ...PROTOTYPE_ITEMS,
   containers: {
     ...PROTOTYPE_ITEMS.containers,
     cup: { ...cup, label: "Tea glass", accepts: [] },
-    plate: { ...plate, acceptsDishes: ["butter_bun", "singara"] },
+    plate: { ...plate, accepts: [], acceptsDishes: ["singara"] },
     cooking_pot: {
-      ...cooking_pot, accepts: [...cooking_pot.accepts, "raw_singara"],
+      ...cooking_pot, accepts: ["water", "tea_leaves", "milk", "premade_dough", "potato"],
       acceptsDishes: [...cooking_pot.acceptsDishes, "singara"],
     },
   },
@@ -52,77 +55,91 @@ export const SURFACES: Readonly<Record<string, SurfaceDefinition>> = {
   ...PROTOTYPE_SURFACES,
   storage: { capacity: 0, slots: [] },
   stove: { capacity: 1, slots: [{ x: 0, y: 0.57, z: 0 }] },
-  fryer: { capacity: 1, slots: [{ x: 0, y: 0.67, z: 0.12 }] },
-  cup_holder: { capacity: 3, slots: [
-    { x: -0.25, y: 0.70, z: 0.10 }, { x: 0, y: 0.70, z: 0.10 }, { x: 0.25, y: 0.70, z: 0.10 },
-  ] },
+  fryer: { capacity: 1, slots: [{ x: 0, y: 0.57, z: 0 }] },
+  cup_holder: { capacity: 7, slots: Array.from({ length: 7 }, (_, i) =>
+    ({ x: (i % 3 - 1) * .23, y: .70, z: .20 - Math.floor(i / 3) * .18 })) },
   wash_station: { capacity: 1, slots: [{ x: 0.03, y: 0.491, z: 0.06 }] },
   prep_counter: { capacity: 1, slots: [{ x: 0, y: 0.67, z: 0.03 }] },
-  dish_rack: { capacity: 2, slots: [{ x: -0.19, y: 0.67, z: 0.14 }, { x: 0.2, y: 0.67, z: 0.14 }] },
+  dish_rack: { capacity: 7, slots: Array.from({ length: 7 }, (_, i) =>
+    ({ x: (i % 2 ? .19 : -.19), y: .67 + Math.floor(i / 2) * .025, z: .03 })) },
+  table: { capacity: 4, slots: [
+    { x: .24, y: .725, z: .22 }, { x: -.23, y: .725, z: -.22 },
+    { x: .24, y: .725, z: -.22 }, { x: -.23, y: .725, z: .22 },
+  ] },
 };
 
 export const INTERACTABLES: Readonly<Record<string, { label: string }>> = {
   ...PROTOTYPE_INTERACTABLES,
-  storage: { label: "Pantry" },
-  fryer: { label: "Fryer" },
-  prep_counter: { label: "Prep counter" },
-  cup_holder: { label: "Cup holder" },
-  trash_bin: { label: "Trash bin" },
-  ingredient_bin: { label: "Ingredient bin" },
-  dish_rack: { label: "Plate shelf" },
-  stool: { label: "Stool" },
+  storage: { label: "Pantry" }, fryer: { label: "Fryer" }, prep_counter: { label: "Prep counter" },
+  cup_holder: { label: "Cup holder" }, trash_bin: { label: "Trash bin" }, ingredient_bin: { label: "Ingredient bin" },
+  dish_rack: { label: "Plate shelf" }, stool: { label: "Stool" }, bun_stand: { label: "Butter Bun" },
 };
 
-export const SUPPLY_ORDER: readonly IngredientType[] = ["water", "tea_leaves", "milk", "sugar"];
+export const SUPPLY_ORDER: readonly IngredientType[] = ["water", "tea_leaves", "milk", "premade_dough", "potato"];
 export const SUPPLIES: Readonly<Record<string, IngredientType>> = Object.fromEntries(SUPPLY_ORDER.map(type => ["bin-" + type, type]));
-function startingItems() {
+
+function install(grid: GridState, id: string, type: string, x: number, y: number): void {
+  const object: GridObject = { id, type, position: { x,y }, width: 1, height: 1, blocksMovement: type !== "stool" };
+  if (!placeObject(grid, object).valid) throw new Error("Unable to install " + object.id);
+}
+
+const unlocks = [
+  { day: 4, id: "bun-stand", type: "bun_stand", x: 1, y: 3 },
+  { day: 6, id: "bin-premade_dough", type: "ingredient_bin", x: 1, y: 4 },
+  { day: 6, id: "bin-potato", type: "ingredient_bin", x: 1, y: 5 },
+  { day: 6, id: "fryer-1", type: "fryer", x: 6, y: 3 },
+  { day: 6, id: "plate-rack-1", type: "dish_rack", x: 6, y: 4 },
+];
+
+function prepareDay(state: RunState): void {
+  for (const {day,id,type,x,y} of unlocks) {
+    if (state.day >= day && !state.grid.objects[id]) install(state.grid,id,type,x,y);
+  }
+  state.reserved = unlocks.filter(entry => entry.day > state.day).map(({x,y}) => ({x,y}));
+  state.appliances = createPrototypeAppliances(state.grid, ["stove","fryer"], PROCESSES);
+}
+
+function startingItems(state?: RunState) {
+  const cupCount = 4 + (state?.upgrades.cups ?? 0) + Number(state?.cards.includes("extra_glass") ?? false);
+  const plateCount = (state?.day ?? 1) < 6 ? 0
+    : 4 + (state?.upgrades.plates ?? 0) + Number(state?.cards.includes("extra_plate") ?? false);
   return [
     createContainerItem("tea-pot", "cooking_pot", { type: "object", objectId: "stove-1" }),
-    createContainerItem("cup-1", "cup", { type: "object", objectId: "tea-counter-1" }),
-    createContainerItem("cup-2", "cup", { type: "object", objectId: "tea-counter-1" }),
+    ...Array.from({ length: cupCount }, (_, i) =>
+      createContainerItem("cup-" + (i+1), "cup", { type: "object", objectId: "tea-counter-1" })),
+    ...(plateCount ? [createContainerItem("oil-pot", "cooking_pot", { type: "object", objectId: "fryer-1" })] : []),
+    ...Array.from({ length: plateCount }, (_, i) =>
+      createContainerItem("plate-" + (i+1), "plate", { type: "object", objectId: "plate-rack-1" })),
   ];
 }
 
 export const CONFIG: RunConfig = {
-  recipes: Object.values(TEA_RECIPES), processes: PROCESSES, items: ITEMS, surfaces: SURFACES, supplies: SUPPLIES, startingItems,
+  recipes: Object.values(RECIPES), processes: PROCESSES, items: ITEMS, surfaces: SURFACES, supplies: SUPPLIES, startingItems, prepareDay,
 };
-export const RECIPE_STATIONS = { lal_cha: "Stove", dudh_cha: "Stove", butter_bun: "Prep counter", singara: "Fryer" };
+export const RECIPE_STATIONS = { lal_cha: "Stove", dudh_cha: "Stove", butter_bun: "Bun stand", singara: "Fryer" };
 
 export function newDemo(seed: number, coOp: boolean, relaxed: boolean) {
-  const grid = createGrid(10, 8);
-  for (const tile of grid.tiles.flat()) {
-    const { x, y } = tile.position;
+  const grid = createGrid(8,8);
+  for (const {position: {x,y}} of grid.tiles.flat()) {
     if (x === 0 || y === 0 || x === grid.width - 1 || y === grid.height - 1) setTileType(grid, x, y, "wall");
   }
   setTileType(grid, 5, 7, "entrance");
-
-  function install(id: string, type: string, x: number, y: number): void {
-    const object: GridObject = { id, type, position: { x, y }, width: 1, height: 1, blocksMovement: true };
-    if (!placeObject(grid, object).valid) throw new Error("Unable to install " + object.id);
-  }
-
-  for (const [index, type] of SUPPLY_ORDER.entries()) install("bin-" + type, "ingredient_bin", index + 1, 1);
-  install("tea-counter-1", "cup_holder", 1, 3);
-  install("stove-1", "stove", 2, 3);
-  install("wash-station-1", "wash_station", 3, 3);
-  install("trash-1", "trash_bin", 4, 3);
-  install("prep-1", "prep_counter", 5, 1);
-  install("prep-2", "prep_counter", 6, 1);
-  install("prep-3", "prep_counter", 6, 3);
-  install("prep-4", "prep_counter", 7, 3);
-  install("table-1", "table", 2, 5);
-  install("stool-1", "stool", 1, 5);
-  install("stool-2", "stool", 2, 6);
-  install("table-2", "table", 7, 5);
-  install("stool-3", "stool", 8, 5);
-  install("stool-4", "stool", 7, 6);
+  for (const [index,type] of SUPPLY_ORDER.slice(0,3).entries()) install(grid,"bin-"+type,"ingredient_bin",index+1,1);
+  install(grid,"stove-1","stove",4,1);
+  install(grid,"tea-counter-1","cup_holder",5,1);
+  install(grid,"wash-station-1","wash_station",6,1);
+  install(grid,"trash-1","trash_bin",6,5);
+  install(grid,"prep-1","prep_counter",2,3);
+  install(grid,"table-1","table",4,4);
+  install(grid,"stool-1","stool",3,4);
+  install(grid,"stool-2","stool",4,5);
+  install(grid,"table-2","table",2,5);
+  install(grid,"stool-3","stool",2,4);
+  install(grid,"stool-4","stool",2,6);
 
   const players = [createPlayer("player-1", { x: 5, y: 6 }, "up")];
   if (coOp) players.push(createPlayer("player-2", { x: 4, y: 6 }, "up"));
-  return createRun({
-    grid, players,
-    appliances: createPrototypeAppliances(grid, ["stove"], PROCESSES),
-    items: startingItems(),
-  }, seed, relaxed);
+  const state = createRun({grid, players, appliances: [], items: startingItems()}, seed, relaxed);
+  prepareDay(state);
+  return state;
 }
-

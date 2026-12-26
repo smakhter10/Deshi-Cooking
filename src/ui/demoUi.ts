@@ -1,7 +1,9 @@
-import { BLUEPRINTS, MODIFIERS, canCallCustomer, type BlueprintId, type ModifierId, type RunState } from "../core/run";
+import { POWER_UPS, serviceLimit, shopOffers, type UpgradeId } from "../core/chapter";
+import { canCallCustomer, type RunState } from "../core/run";
 import { isCustomerSeated } from "../core/service";
 import { foodArt, portraitArt } from "../data/art";
 import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
+import { APRONS, type OnlineRoom } from "../online";
 import { createTranslator, displayNumber, type Language } from "./language";
 
 export interface Settings {
@@ -17,26 +19,31 @@ export interface Records {
   day: number;
   served: number;
   reputation: number;
+  kacchiUnlocked: boolean;
 }
 
 export interface PlayerHud {
   carried: string;
   actions: { key: string; label: string }[];
   icon?: string;
+  slot?: number;
 }
 
-export type Screen = "title" | "game" | "pause" | "settings" | "guide" | "shop" | "results";
+export type Screen = "title" | "game" | "pause" | "settings" | "guide" | "shop" | "upgrades" | "results" | "lobby";
 
 export interface UiActions {
   start(coOp: boolean): void;
+  online: OnlineRoom;
+  launchLobby(): void;
+  copyInvite(): void;
   screen(screen: Screen): void;
   back(): void;
   service(): void;
   practice(withPair: boolean): void;
   ringBell(): void;
   nextDay(): void;
-  purchase(id: BlueprintId): void;
-  modifier(id: ModifierId): void;
+  purchase(id: UpgradeId): boolean;
+  modifier(slot: number): void;
   setting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   layout(): void;
   fullscreen(): void;
@@ -80,6 +87,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     '<button class="primary resume-link" data-screen="game" data-copy="Continue run" hidden></button>',
     '<button class="primary" data-start="solo">Play solo</button>',
     '<button class="secondary" data-start="coop">Local co-op</button>',
+    '<button class="secondary" data-screen="lobby" data-copy="Online co-op">Online co-op</button>',
     '<button class="text-button" data-screen="settings" data-copy="Settings"></button>',
     '<button class="text-button" data-screen="guide" data-copy="How to play"></button></nav>',
     '<p class="title-record" data-record hidden></p></div></section>',
@@ -113,6 +121,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   const record = get(root, "[data-record]");
   let screen: Screen = "title";
   let previousFocus: HTMLElement | null = null;
+  let shopMessage = "";
+  let modalState: RunState;
 
   const onClick = (event: MouseEvent) => {
     const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("button") : null;
@@ -125,8 +135,15 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (data.practice !== undefined) actions.practice(data.practice === "pair");
     if (data.bell !== undefined) actions.ringBell();
     if (data.next !== undefined) actions.nextDay();
-    if (data.buy) actions.purchase(data.buy as BlueprintId);
-    if (data.modifier) actions.modifier(data.modifier as ModifierId);
+    if (data.buy) {
+      shopMessage = actions.purchase(data.buy as UpgradeId) ? "" : "No room or cash for this purchase.";
+      return renderModal(modalState);
+    }
+    if (data.host !== undefined) void actions.online.host();
+    if (data.launch !== undefined) actions.launchLobby();
+    if (data.invite !== undefined) actions.copyInvite();
+    if (data.join !== undefined) void actions.online.join(dialog.querySelector<HTMLInputElement>("[name=room]")?.value ?? "");
+    if (data.modifier !== undefined) actions.modifier(Number(data.modifier));
     if (data.layout !== undefined) actions.layout();
     if (data.fullscreen !== undefined) actions.fullscreen();
   };
@@ -134,6 +151,10 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   const onInput = (event: Event) => {
     if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
     const input = event.target;
+    if (input instanceof HTMLSelectElement && input.name === "lobby-apron") {
+      actions.online.color(input.value);
+      return;
+    }
     if (input instanceof HTMLSelectElement && input.name === "language") {
       const language = input.value === "bn" ? "bn" : "en";
       if (language !== settings.language) {
@@ -187,8 +208,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   root.addEventListener("keydown", trapFocus);
 
   function updateRecords(): void {
-    record.hidden = records.day === 0;
-    record.textContent = t("Best day {day} · Reputation {reputation}", { day: records.day, reputation: records.reputation });
+    record.hidden = records.day === 0 && !records.kacchiUnlocked;
+    record.textContent = records.kacchiUnlocked ? t("Kacchi Mama unlocked")
+      : t("Best day {day} · Reputation {reputation}", { day: records.day, reputation: records.reputation });
   }
 
   function updateTitle(state: RunState, started: boolean): void {
@@ -223,6 +245,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   }
 
   function renderModal(state: RunState): void {
+    modalState = state;
     const hadFocus = dialog.contains(document.activeElement);
     if (screen === "settings") {
       content(dialog, [
@@ -243,7 +266,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <option value="classic">${t("Classic")}</option>
           <option value="indigo"${settings.uniform === "indigo" ? " selected" : ""}${records.reputation < 6 ? " disabled" : ""}>${t(records.reputation < 6 ? "Indigo · 6 reputation" : "Indigo")}</option>
         </select></label>`,
-        `<label class="setting"><span>${t("Relaxed service")}<small>${t("More patient customers on your next run")}</small></span><input type="checkbox" name="relaxed"${settings.relaxed ? " checked" : ""}></label></fieldset></div>`,
+        `</fieldset></div>`,
         `<div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button><button class="secondary" data-fullscreen>${t("Toggle fullscreen")}</button></div>`,
       ].join(""));
     } else if (screen === "guide") {
@@ -256,6 +279,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <p><b>${t("Gamepad")}</b> ${t("Stick/D-pad · West pick / place · South use · Start opens service")}</p>
         </details><button class="primary" data-back>${t("Back")}</button>`,
       ].join(""));
+    } else if (screen === "pause" && actions.online.launched && !actions.online.hosting) {
+      content(dialog, `<h2 id="dialog-title">${t("Paused")}</h2><p>${t("Waiting for the host.")}</p>
+        <div class="dialog-actions"><button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
     } else if (screen === "pause") {
       content(dialog, `<h2 id="dialog-title">${t("Paused")}</h2><div class="dialog-actions">
         <button class="primary" data-back>${t("Resume")}</button>
@@ -266,50 +292,76 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
       content(dialog, `<div class="closing-ledger">
         <div class="closing-art" aria-hidden="true"></div>
         <div class="closing-page">
-          <h2 id="dialog-title" class="ledger-heading">${t("Closing time")}</h2>
-          <p>${t("Three customers left without their orders.")}</p>
+          <h2 id="dialog-title" class="ledger-heading">${t(state.phase === "chapter_complete" ? "Tong er Mama complete" : "Closing time")}</h2>
+          <p>${t(state.phase === "chapter_complete" ? "Kacchi Mama unlocked" : "Three groups left this run.")}</p>
           ${ledgerRows([
             ["Day reached", number(state.day)],
             ["Served", number(state.served)],
             ["Earned", "৳" + number(state.revenue)],
+            ...(state.phase === "chapter_complete" ? [
+              ["Final day sales", "৳" + number(state.shiftSales)],
+              ["Speed bonus", "৳" + number(state.shiftBonus)],
+            ] as const : []),
             ["Reputation", number(records.reputation)],
           ])}
-          ${records.reputation < 6 ? `<p>${t("Serve six customers to unlock the indigo apron.")}</p>` : ""}
           <div class="dialog-actions"><button class="primary" data-start="${state.players.length > 1 ? "coop" : "solo"}">${t("New run")}</button>
             <button class="secondary" data-screen="title">${t("Main menu")}</button></div>
         </div></div>`);
+    } else if (screen === "lobby") {
+      const online = actions.online;
+      const connected = online.hosting || !!online.localId;
+      const room = online.room;
+      const options = APRONS.map(apron => `<option value="${apron}"${online.apron === apron ? " selected" : ""}>${t(apron[0]!.toUpperCase() + apron.slice(1))}</option>`).join("");
+      const roster = online.roster.map((member, index) => `<li><b>${t("P{index}", {index: index + 1})}</b> · ${t(member.apron[0]!.toUpperCase() + member.apron.slice(1))}${member.id === online.localId ? " · " + t("You") : ""}</li>`).join("");
+      const initialCode = new URL(location.href).searchParams.get("room") ?? "";
+      const suggestedCode = /^[a-v0-9]{5}$/.test(initialCode) ? initialCode : "";
+      content(dialog, `<h2 id="dialog-title">${t("Online co-op")}</h2>
+        ${online.status ? `<p role="status">${t(online.status)}</p>` : ""}
+        ${connected && room ? `<div class="lobby-code"><span>${t("Room code")}</span><b>${room.toUpperCase()}</b>
+          <button class="secondary" data-invite>${t("Copy invite link")}</button></div>` : ""}
+        ${roster ? `<ul class="lobby-roster">${roster}</ul>` : ""}
+        <label class="setting"><span>${t("Staff apron")}</span><select name="lobby-apron">${options}</select></label>
+        ${connected ? "" : `<div class="dialog-actions"><button class="primary" data-host>${t("Create room")}</button>
+          <input type="text" autocomplete="off" name="room" aria-label="${t("Room code or invite link")}" placeholder="${t("Room code or invite link")}" value="${suggestedCode}">
+          <button class="secondary" data-join>${t("Join room")}</button></div>`}
+        <div class="dialog-actions">${online.hosting ? `<button class="primary" data-launch${online.ready ? "" : " disabled"}>${t("Start run")}</button>` : ""}
+          <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
+    } else if (screen === "upgrades") {
+      const rows = shopOffers(state).map(({id,name,effect,price}) =>
+        `<article class="shop-card"><h3>${t(name)}</h3><p>${t(effect)}</p>
+          <button class="secondary" data-buy="${id}"${state.money < price ? " disabled" : ""}>৳${number(price)}</button></article>`).join("");
+      content(dialog, `<div class="shop-heading"><h2 id="dialog-title">${t("Stall upgrades")}</h2>
+        <div class="shop-budget"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></div></div>
+        <div class="shop-grid">${rows || `<p>${t("All available upgrades are installed.")}</p>`}</div>
+        ${state.cards.length ? `<p><b>${t("Active power-ups")}</b> · ${state.cards.map(id => t(POWER_UPS[id].name)).join(", ")}</p>` : ""}
+        ${shopMessage ? `<p role="status">${t(shopMessage)}</p>` : ""}
+        <div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button></div>`);
     } else if (screen === "shop") {
-      const cards = state.offers.map(id => {
-        const card = BLUEPRINTS.find(candidate => candidate.id === id)!;
-        const purchased = state.upgrades.includes(id);
-        const affordable = state.money >= card.price;
-        const price = "৳" + number(card.price) + (affordable ? "" : " · " + t("Short on cash"));
-        const category = t(card.category === "Washing" ? "Dishwashing" : card.category);
-        return `<article class="shop-card"><small>${category}</small><h3>${t(card.name)}</h3><p>${t(card.description)}</p>
-          <button class="secondary" data-buy="${id}"${purchased || !affordable ? " disabled" : ""}>${purchased ? t("Purchased") : price}</button></article>`;
-      }).join("");
-      const modifiers = state.modifierOffers.map(id => {
-        const card = MODIFIERS.find(candidate => candidate.id === id)!;
-        return `<button class="modifier" data-modifier="${id}"><b>${t(card.name)}</b><span>${t(card.description)}</span></button>`;
-      }).join("");
+      const visitor = actions.online.launched && !actions.online.hosting;
+      const draft = Array.from({ length: state.draftSize }, (_, slot) =>
+        `<button class="modifier" data-modifier="${slot}"${visitor ? " disabled" : ""}>
+          <span aria-hidden="true">?</span><b>${t("Card {number}", { number: slot + 1 })}</b></button>`).join("");
       const shift = state.shiftStart;
-      const dayComplete = t("Day {day} complete", { day: state.day });
-      const recap = shift ? `<section class="shift-ledger" aria-labelledby="shift-title">
+      const lastCard = state.cards.at(-1);
+      const chosen = lastCard ? POWER_UPS[lastCard] : undefined;
+      content(dialog, `<section class="shift-ledger" aria-labelledby="dialog-title">
         <div class="shift-page">
-          <p class="ledger-day">${dayComplete}</p>
-          <h2 id="shift-title" class="ledger-heading">${t("Shift results")}</h2>
+          <p class="ledger-day">${t("Day {day} complete", { day: state.day })}</p>
+          <h2 id="dialog-title" class="ledger-heading">${t("Shift results")}</h2>
           ${ledgerRows([
-            ["Orders served", number(state.served - shift.served)],
-            ["Orders missed", number(state.misses - shift.misses)],
-            ["Earned this shift", "৳" + number(state.revenue - shift.revenue)],
+            ["Orders served", number(state.served - (shift?.served ?? 0))],
+            ["Groups lost", number(state.misses - (shift?.misses ?? 0))],
+            ["Menu sales", "৳" + number(state.shiftSales)],
+            ["Card tips", "৳" + number(state.shiftTips)],
+            ["Speed bonus", "৳" + number(state.shiftBonus) + (state.bonusPercent ? " · +" + number(state.bonusPercent) + "%" : "")],
+            ["Earned this shift", "৳" + number(state.shiftSales + state.shiftTips + state.shiftBonus)],
           ])}
         </div><div class="shift-art" aria-hidden="true"></div>
-      </section>` : `<p class="ledger-day">${dayComplete}</p>`;
-      content(dialog, `${recap}<div class="shop-heading">
-        <h2 id="dialog-title">${t("Blueprint shop")}</h2><div class="shop-budget"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></div></div>
-        <div class="shop-grid">${cards || `<p>${t("All available blueprints are installed.")}</p>`}</div>
-        ${modifiers ? `<h3>${t("Choose a condition for the next service")}</h3><div class="modifier-grid">${modifiers}</div>` : ""}
-        <div class="dialog-actions"><button class="primary" data-next${modifiers ? " disabled" : ""}>
+      </section>
+        ${draft ? `<h3>${t("Choose a face-down card")}</h3><div class="modifier-grid">${draft}</div>`
+          : chosen ? `<p>${t("Power-up added")} · ${t(chosen.name)}</p><p>${t(chosen.description)}</p>` : ""}
+        ${visitor ? `<p>${t("Waiting for the host.")}</p>` : ""}
+        <div class="dialog-actions"><button class="primary" data-next${draft || visitor ? " disabled" : ""}>
           ${t("Prepare day {day}", { day: state.day + 1 })} <span aria-hidden="true">→</span></button>
           <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
     }
@@ -317,14 +369,17 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   }
 
   function updateHud(state: RunState, players: PlayerHud[], cook: string, arranging: boolean): void {
-    const phaseLabel = arranging ? "Arranging" : state.practice ? "Practice" : { preparation: "Prep", service: "Service", shop: "Shop", game_over: "Closed" }[state.phase];
+    const phaseLabel = arranging ? "Arranging" : state.practice ? "Practice" : { preparation: "Prep", service: "Service", shop: "Shop", game_over: "Closed", chapter_complete: "Closed" }[state.phase];
+    const remaining = Math.max(0, Math.ceil(serviceLimit(state.day) - state.elapsed));
+    const timer = number(Math.floor(remaining / 60)) + ":" + number(remaining % 60).padStart(2, number(0));
     content(stats, `<div class="run-day"><b>${t("Day {day}", { day: state.day })}</b><span class="phase-chip">${t(phaseLabel)}</span></div>
       <span class="stat"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></span>
-      <span class="stat" data-urgent="${state.misses >= 2}"><small>${t("Missed")}</small><b>${number(state.misses)}/${number(3)}</b></span>`);
+      <span class="stat" data-urgent="${state.misses >= 2}"><small>${t("Groups lost")}</small><b>${number(state.misses)}/${number(3)}</b></span>
+      ${state.phase === "service" && !state.practice ? `<span class="stat" data-urgent="${remaining <= 30}"><small>${t("Time left")}</small><b>${timer}</b></span>` : ""}`);
     const seated = state.customers.filter(isCustomerSeated);
     const queue = state.customers.filter(customer => customer.status === "waiting" || customer.status === "walking").length;
     const next = state.schedule[state.arrived];
-    orderPanel.hidden = state.phase === "preparation" && seated.length === 0 && queue === 0;
+    orderPanel.hidden = state.phase === "preparation" && state.day < 8 && seated.length === 0 && queue === 0;
     const tickets = seated.map(customer => {
       const seconds = Math.ceil(Math.max(0, customer.patience));
       const percent = Math.round(seconds / customer.maxPatience * 100);
@@ -341,9 +396,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         </article>`;
     }).join("");
     content(orders, tickets + (queue ? `<p class="minor">${t("{count} arriving / waiting", { count: queue })}</p>` : "")
-      + (!seated.length && !queue ? `<p class="minor">${t(state.phase === "preparation" ? "Open service when ready." : "Waiting for customers.")}</p>` : "")
+      + (!seated.length && !queue ? `<p class="minor">${t(state.phase === "preparation" ? state.day >= 8 ? "Prepare a table with four seats before opening." : "Open service when ready." : "Waiting for customers.")}</p>` : "")
       + (state.phase === "service" && !state.practice
-        ? `<p class="minor">${t("Arrivals {arrived} / {total}", { arrived: state.arrived, total: state.schedule.length })}
+        ? `<p class="minor">${t("Arrivals {arrived} / {total}", { arrived: new Set(state.schedule.slice(0, state.arrived).map(order => order.partyId)).size, total: new Set(state.schedule.map(order => order.partyId)).size })}
           ${next ? " · " + t("Next in {time}", { time: t("{seconds}s", { seconds: Math.max(0, Math.ceil(next.at - state.elapsed)) }) }) : ""}</p>` : ""));
     content(recipes, CONFIG.recipes.map(recipe => {
       const day = recipe.unlockDay ?? 1;
@@ -356,9 +411,11 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         <div><b>${t(recipe.name)}</b><small>${unlocked ? t(RECIPE_STATIONS[recipe.resultDish]) : t("Day {day}", { day })}</small>
           ${ingredients ? `<div class="ingredient-icons">${ingredients}</div>` : ""}</div></div>`;
     }).join(""));
-    const phaseMarkup = state.phase === "preparation"
+    const visitor = actions.online.launched && !actions.online.hosting;
+    const practiceButtons = actions.online.launched ? "" : `<button class="secondary" data-practice>${t("Practice")}</button><button class="secondary" data-practice="pair">${t("Practice for two")}</button>`;
+    const phaseMarkup = visitor ? `<button class="text-button" data-screen="title">${t("Leave run")}</button>` : state.phase === "preparation"
       ? `<button class="secondary" data-layout aria-pressed="${arranging}">${t(arranging ? "Done arranging" : "Arrange stall")}</button>`
-        + (!arranging ? `<button class="secondary" data-practice>${t("Practice")}</button><button class="secondary" data-practice="pair">${t("Practice for two")}</button>
+        + (!arranging ? `<button class="secondary" data-screen="upgrades">${t("Stall upgrades")}</button>${practiceButtons}
           <button class="primary" data-open>${t("Open service")} <kbd>Enter</kbd></button>` : "")
       : (state.practice ? `<button class="secondary" data-practice>${t("End practice")}</button>` : "")
         + (canCallCustomer(state) ? `<button class="secondary" data-bell>${t(state.practiceTableId ? "Call next pair" : "Call next customer")}</button>` : "");
@@ -376,7 +433,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         { key: index === 0 ? "F" : "K", label: t("Pick / Place") },
         { key: index === 0 ? "E" : "J", label: t("Use") },
       ];
-      return `<div class="hand"><div class="staff-art"><img class="staff-portrait" src="${portraitArt(index, true)}" alt="">
+      return `<div class="hand"><div class="staff-art"><img class="staff-portrait" src="${portraitArt(player.slot ?? index, true)}" alt="">
         ${players.length > 1 ? `<span title="${t(index === 0 ? "P1" : "P2")}">${t("P{index}", { index: index + 1 })}</span>` : ""}</div>
         <section><b>${player.icon ? `<img class="held-icon" src="${player.icon}" alt="">` : ""}${player.carried}</b>
         <div>${actions.map(action => `<span><kbd>${action.key}</kbd> ${action.label}</span>`).join("")}</div></section></div>`;
@@ -389,6 +446,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     const wasModal = !scrim.hidden;
     const isModal = next !== "title" && next !== "game";
     if (!wasModal && isModal && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement;
+    if (next !== "upgrades") shopMessage = "";
     screen = next;
     root.dataset.title = String(basedOnTitle);
     root.dataset.screen = next;

@@ -19,6 +19,8 @@ export const PROTOTYPE_ITEMS: ItemCatalog = {
     sugar: { label: "Sugar" },
     bun: { label: "Bun" },
     butter: { label: "Butter" },
+    premade_dough: { label: "Premade dough" },
+    potato: { label: "Potato" },
     raw_singara: { label: "Raw singara" },
     cooking_oil: { label: "Cooking oil" },
   },

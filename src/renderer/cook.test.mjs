@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { Mesh, MeshStandardMaterial } from "three";
+import { AnimationMixer, Mesh, MeshStandardMaterial, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { expect, it } from "vitest";
 import { createPlayer } from "../core/player";
@@ -45,4 +45,41 @@ it.each(["ratan", "mili"])("loads %s, animates the joints, and moves the mug gri
   expect(fabric.length).toBeGreaterThan(0);
   expect(fabric.every(material => material.color.getHex() === 0x4b6094)).toBe(true);
   view.dispose();
+});
+
+it.each([
+  ["ratan", "Charcoal trousers"],
+  ["mili", "Deep plum salwar"],
+])("keeps %s's apron clear of trousers throughout walking and carrying", async (cook, trousers) => {
+  const bytes = readFileSync(new URL("../../public/assets/models/" + cook + ".glb", import.meta.url));
+  const { scene, animations } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+  const apron = scene.getObjectByName("ApronFlap");
+  const fabric = apron.children.find(node => node.material?.name === "ApronFabric");
+  const { index, attributes: { position } } = fabric.geometry;
+  const centers = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const triangle = [0, 1, 2].map(offset => new Vector3().fromBufferAttribute(position, index.getX(i + offset)));
+    centers.push(triangle[0].add(triangle[1]).add(triangle[2]).divideScalar(3));
+  }
+
+  const ray = new Raycaster();
+  const mixer = new AnimationMixer(scene);
+  for (const clip of animations.filter(clip => clip.name.endsWith("Walk"))) {
+    const action = mixer.clipAction(clip).reset().play();
+    for (let frame = 0; frame < 36; frame++) {
+      mixer.setTime(frame / 36);
+      scene.updateMatrixWorld(true);
+      for (const center of centers) {
+        const point = fabric.localToWorld(center.clone());
+        for (const angle of [-.52, 0, .52]) {
+          const toward = new Vector3(Math.sin(angle), .04, Math.cos(angle)).normalize();
+          ray.set(point.clone().addScaledVector(toward, 1.5), toward.negate());
+          const [first] = ray.intersectObject(scene, true);
+          const trousersCoverApron = first?.object.material.name === trousers && first.distance < 1.499;
+          expect(trousersCoverApron, clip.name + " frame " + frame).toBe(false);
+        }
+      }
+    }
+    action.stop();
+  }
 });

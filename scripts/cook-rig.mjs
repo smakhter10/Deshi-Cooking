@@ -62,14 +62,19 @@ export function loft(parent, material, sections, sides = 16) {
   return part(parent, material, geometry);
 }
 
-export function clothPanel(parent, material, rows) {
+export function clothPanel(parent, material, rows, segments = 2) {
   const positions = [], uv = [], indices = [];
   for (const [index, [y, width, center, curl]] of rows.entries()) {
-    positions.push(-width, y, center - curl, 0, y, center, width, y, center - curl);
-    uv.push(0, index / rows.length, 0.5, index / rows.length, 1, index / rows.length);
-    if (index) {
-      const row = index * 3;
-      for (let i = row; i < row + 2; i++) indices.push(i - 3, i - 2, i, i - 2, i + 1, i);
+    const columns = segments + 1;
+    for (let col = 0; col < columns; col++) {
+      const u = col / segments;
+      const x = 2*u - 1;
+      positions.push(x * width, y, center - curl*x*x);
+      uv.push(u, index / rows.length);
+      if (index && col < segments) {
+        const i = index * columns + col;
+        indices.push(i - columns, i - columns + 1, i, i - columns + 1, i + 1, i);
+      }
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -80,7 +85,7 @@ export function clothPanel(parent, material, rows) {
   return part(parent, material, geometry);
 }
 
-export function locomotionClips({ torso, head, braid, arms, legs, upperLeg, lowerLeg }, carrying = false) {
+export function locomotionClips({ torso, head, braid, apronFlap, arms, legs, upperLeg, lowerLeg }, carrying = false) {
   function clip(name, walking, carrying) {
     const resolution = 36;
     const times = Array.from({length: resolution+1}, (_,i) => i/resolution);
@@ -101,6 +106,7 @@ export function locomotionClips({ torso, head, braid, arms, legs, upperLeg, lowe
       rotation(torso,walking ? .07 : swing*.009,walking ? swing*.045 : 0,walking ? swing*.026 : 0);
       rotation(head,walking ? -.035 : -swing*.01,walking ? -swing*.025 : .018,0);
       if (braid) rotation(braid, walking ? swing*.12 : swing*.028, 0, walking ? swing*.10 : 0);
+      let forwardThigh = 0;
       for (const [i,{thigh,shin,foot}] of legs.entries()) {
         const cycle = (time+i*0.5) % 1;
         const planted = cycle <= .52;
@@ -111,10 +117,12 @@ export function locomotionClips({ torso, head, braid, arms, legs, upperLeg, lowe
         const reach = Math.min(upperLeg+lowerLeg-.0001,Math.hypot(y,z));
         const lower = Math.PI - Math.acos(THREE.MathUtils.clamp((upperLeg**2+lowerLeg**2-reach**2)/(2*upperLeg*lowerLeg),-1,1));
         const upper = -Math.atan2(z,y) - Math.acos(THREE.MathUtils.clamp((upperLeg**2+reach**2-lowerLeg**2)/(2*upperLeg*reach),-1,1));
+        forwardThigh = Math.max(forwardThigh, -upper);
         rotation(thigh,upper);
         rotation(shin,lower);
         rotation(foot,-upper-lower + air*.20);
       }
+      if (apronFlap) rotation(apronFlap, -Math.max(0, forwardThigh - .21) * .92);
       for (const {arm,elbow,hand,sign} of arms) {
         rotation(arm,carrying ? -.44 : walking ? swing*sign*.43 : swing*.045,0,
           carrying ? -sign*.47 : sign*.11);

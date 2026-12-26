@@ -73,6 +73,8 @@ export type IngredientType =
   | "sugar"
   | "bun"
   | "butter"
+  | "premade_dough"
+  | "potato"
   | "raw_singara"
   | "cooking_oil";
 
@@ -105,6 +107,7 @@ interface ItemStateBase {
    * cooking process ran all the way to "burnt". Absent means not burnt.
    */
   burnt?: true;
+  inUse?: true;
 }
 
 export interface IngredientItemState extends ItemStateBase {
@@ -116,7 +119,6 @@ export interface ContainerItemState extends ItemStateBase {
   kind: "container";
   type: ContainerType;
   dirty?: true;
-  inUse?: true;
 }
 
 /** A prepared food or drink produced by a recipe (e.g. brewed tea in a pot or cup). */

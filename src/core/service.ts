@@ -1,9 +1,10 @@
+import { tileAtPosition } from "./grid";
 import { routeMap, routeTo, neighbors, tileKey } from "./navigation";
 import { getContainerContents, getItemsOnObject, getCarriedItem, getItem } from "./items";
 import type { RecipeDefinition } from "./recipes";
 import type { ContainerItemState, DishType, GameState, GridObject, GridPosition, GridState, ItemState, PlayerState, Position } from "./types";
 
-export const CUSTOMER_MEAL_SECONDS = 3.2;
+export const CUSTOMER_MEAL_SECONDS = 3;
 export const CUSTOMER_SIP_END = 2.18;
 
 export interface Seat {
@@ -28,6 +29,7 @@ export interface Customer {
   route: GridPosition[];
   eatingTime: number;
   dishwareId: string | null;
+  handFoodId?: string;
 }
 
 export function isCustomerSeated(customer: Customer): boolean {
@@ -83,14 +85,10 @@ export function sharedTableSeats(seating: readonly Seat[]): Seat[] {
 }
 
 export function assignPartySeats(state: GameState, customers: Customer[], party: Customer[], seating: Seat[]): void {
-  const open = seating.filter(seat => !customers.some(other => other.seatId === seat.stool.id)
-    && !getItemsOnObject(state, seat.table.id).some(item => dishwareSeat(state.grid, item)?.id === seat.stool.id));
+  const open = seating.filter(seat => !customers.some(other => other.tableId === seat.table.id && other.seatId !== null)
+    && getItemsOnObject(state, seat.table.id).length === 0);
   for (const seat of open) {
     const tableId = seat.table.id;
-    const dishes = getItemsOnObject(state, tableId).length;
-    const reservations = customers.filter(other => other.tableId === tableId
-      && (other.status === "walking" || other.status === "ordering")).length;
-    if (dishes + reservations + party.length > 2) continue;
     const places = open.filter(other => other.table.id === tableId);
     if (places.length < party.length) continue;
 
@@ -101,16 +99,8 @@ export function assignPartySeats(state: GameState, customers: Customer[], party:
       customer.approach = place.approach;
       customer.route = [...place.route, place.stool.position];
       customer.status = "walking";
-      if (index > 0) {
-        // Start the follower behind the doorway so the pair is visible as two people.
-        const entrance = customer.position;
-        const firstStep = customer.route[0]!;
-        customer.route.unshift({ ...entrance });
-        customer.position = {
-          x: entrance.x - (firstStep.x - entrance.x) * 0.7,
-          y: entrance.y - (firstStep.y - entrance.y) * 0.7,
-        };
-      }
+      const entrance = entranceOf(state.grid);
+      if (customer.position.y > entrance.y) customer.route.unshift(entrance);
     }
     return;
   }
@@ -139,20 +129,29 @@ export function followRoute(customer: Customer, distance: number): boolean {
 
 export function sendToExit(grid: GridState, customer: Customer, entrance: GridPosition): void {
   const prefix: GridPosition[] = [];
-  if (customer.approach) prefix.push(customer.approach);
-  const origin = customer.approach ?? entrance;
-  customer.route = [...prefix, ...(routeTo(routeMap(grid, origin), entrance) ?? [])];
+  if (customer.approach && customer.status !== "walking") prefix.push(customer.approach);
+  const origin = customer.status === "walking"
+    ? tileAtPosition(grid, customer.position) : customer.approach ?? entrance;
+  customer.route = [...prefix, ...(routeTo(routeMap(grid, origin), entrance) ?? []), { x: entrance.x, y: entrance.y + .85 }];
   customer.status = "leaving";
   // Keep the stool reserved until the customer has stepped off it.
 }
 
 export function serveOrder(
   state: GameState, player: PlayerState, customer: Customer, recipe: RecipeDefinition,
-): ContainerItemState | null {
+): ItemState | null {
   const tray = getCarriedItem(state, player);
-  if (!tray || tray.kind !== "container" || tray.burnt || tray.dirty || tray.type !== recipe.servingContainer
-    || !customer.tableId || !customer.seatId || customer.status !== "ordering" || customer.dish !== recipe.resultDish
-    || getItemsOnObject(state, customer.tableId).length >= 2) return null;
+  if (!tray || !customer.tableId || !customer.seatId || customer.status !== "ordering" || customer.dish !== recipe.resultDish) return null;
+  if (recipe.servingContainer === null) {
+    if (tray.kind !== "dish" || tray.burnt || tray.type !== customer.dish) return null;
+    player.heldItemId = null;
+    tray.location = { type: "object", objectId: customer.tableId, seatId: customer.seatId };
+    tray.inUse = true;
+    customer.handFoodId = tray.id;
+    customer.status = "served";
+    return tray;
+  }
+  if (tray.kind !== "container" || tray.burnt || tray.dirty || tray.type !== recipe.servingContainer) return null;
   const contents = getContainerContents(state, tray.id);
   const dish = contents[0];
   if (contents.length !== 1 || dish?.kind !== "dish" || dish.burnt || dish.type !== customer.dish) return null;

@@ -40,7 +40,7 @@ export interface RecipeDefinition {
   /** Ordered manual preparation followed by the automatic boil/fry step and the pour into the serving container. */
   readonly preparationSteps: readonly RecipeStep[];
   /** Container the finished dish is finally served in. */
-  readonly servingContainer: ContainerType;
+  readonly servingContainer: ContainerType | null;
   /** The dish item created inside the cooking vessel when automatic cooking reaches "ready". */
   readonly resultDish: DishType;
   /**
@@ -129,7 +129,7 @@ export function buildCookingProcessFromRecipe(recipe: RecipeDefinition): Derived
   if (!isUsableRecipe(recipe)) return null;
   const step = automaticStepOf(recipe);
   const assembly = assemblyStepOf(recipe);
-  if (assembly?.station && assembly.duration !== undefined) {
+  if (assembly?.station && assembly.duration !== undefined && recipe.servingContainer) {
     return {
       id: recipe.id + "-assemble",
       label: "Assembling " + recipe.name,

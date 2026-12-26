@@ -37,10 +37,7 @@ export function createServiceView(models: GuestModels) {
           actors.set(customer.id, actor);
         }
         const world = gridToWorld(customer.position, state.grid);
-        const waiting = customer.status === "waiting";
-        const offset = waiting ? (customer.id % 3 - 1) * 0.36 : 0;
-        const x = world.x + offset;
-        const z = world.z + (waiting ? 0.52 + (customer.id % 2) * 0.22 : 0);
+        const { x, z } = world;
         const travel = spawned ? 0 : Math.hypot(x - actor.object.position.x, z - actor.object.position.z);
         actor.object.position.set(x, 0, z);
         const moving = customer.route.length > 0 && (customer.status === "walking" || customer.status === "leaving");
