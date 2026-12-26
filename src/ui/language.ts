@@ -366,6 +366,8 @@ const bangla: Readonly<Record<string, string>> = {
   "While the Singara fries, pick up a clean plate.": "সিঙ্গারা ভাজা হতে হতে একটি পরিষ্কার প্লেট তুলে নিন।",
   "Hold a clean plate and press Use at the korai to plate the Singara.": "সিঙ্গারা প্লেটে নিতে পরিষ্কার প্লেট হাতে কড়াইয়ের পাশে ‘ব্যবহার করুন’ বোতাম চাপুন।",
   "Face the loaded korai and press Use to fry.": "ভাজার জন্য কড়াইয়ের দিকে মুখ করে ‘ব্যবহার করুন’ বোতাম চাপুন।",
+  "Step away from the original furniture spots to cancel.": "বাতিল করতে আসবাবের আগের জায়গা থেকে সরে দাঁড়ান।",
+  "Furniture swapped · place the one you picked up.": "আসবাব বদলানো হয়েছে · হাতে থাকা আসবাবটি রাখুন।",
 };
 
 const banglaNumbers = new Intl.NumberFormat("bn-BD", { useGrouping: false });

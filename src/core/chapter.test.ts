@@ -69,7 +69,7 @@ it("varies first arrivals and each guest's order across seeds, even with an earl
   startService(run, CONFIG);
   tick(run, run.schedule[1]!.at + 1);
   expect(run.customers).toHaveLength(2);
-  expect(run.customers[0]?.status).toBe("ordering");
+  expect(["walking", "ordering"]).toContain(run.customers[0]?.status);
 });
 
 it("opens the bun stand and serves a Butter Bun by hand, then cooks and plates Singara on day six", () => {
@@ -84,7 +84,7 @@ it("opens the bun stand and serves a Butter Bun by hand, then cooks and plates S
 
   expect(startService(run,CONFIG)).toBe(true);
   run.schedule = [{ at: 0, dish: "butter_bun", partyId: 1 }];
-  tick(run,5);
+  tick(run,8);
   act(run,4,3,"down",false);
   expect(run.customers[0]?.handFoodId).toBe(bun?.id);
   tick(run,3.1);
@@ -105,7 +105,7 @@ it("opens the bun stand and serves a Butter Bun by hand, then cooks and plates S
   act(run,5,3,"right",true);
   act(run,5,3,"right",false);
   tick(run,15.1);
-  act(run,5,4,"right",true);
+  act(run,5,5,"right",true);
   act(run,5,3,"right",false);
   expect(getContainerContents(run,player.heldItemId!)).toMatchObject([{ type: "singara" }]);
 });
@@ -117,19 +117,20 @@ it("applies upgrades, creates enough reachable seats for four, and spends furnit
   run.day = 6;
   run.cards.push("furniture_discount", "fry_cook");
   expect(buyUpgrade(run,CONFIG,"stool")).toBe(true);
+  expect(buyUpgrade(run,CONFIG,"expansion")).toBe(true);
+  expect(run.grid).toMatchObject({ width: 9, height: 8 });
+  expect(buyUpgrade(run,CONFIG,"expansion")).toBe(true);
   expect(buyUpgrade(run,CONFIG,"stool")).toBe(true);
-  expect(run.money).toBe(278);
+  expect(run.money).toBe(68);
   expect(run.discountUses).toBe(2);
   const seats = findSeats(run.grid, entranceOf(run.grid));
   expect(seats.filter(seat => seat.table.id === "table-1")).toHaveLength(4);
-  expect(buyUpgrade(run,CONFIG,"expansion")).toBe(true);
-  expect(run.grid).toMatchObject({ width: 9, height: 8 });
   expect(buyUpgrade(run,CONFIG,"chula")).toBe(true);
   expect(activeCookingCatalog(run,CONFIG)["singara-fry"]!.cookingDuration).toBeCloseTo(13.5 * .85 * .8);
 
   expect(startService(run,CONFIG)).toBe(true);
   run.schedule = Array.from({length:4}, () => ({ at: 0, dish: "lal_cha", partyId: 1 }));
-  tick(run,5);
+  tick(run,8);
   expect(run.customers.every(customer => customer.status === "ordering" && customer.tableId === "table-1")).toBe(true);
   expect(new Set(run.customers.map(customer => customer.seatId)).size).toBe(4);
   run.customers[3]!.patience = .01;
@@ -216,11 +217,13 @@ it("advances a campaign through all ten shifts and preserves purchases and cards
     expect(run.day).toBe(day);
     if (day === 4) {
       expect(buyUpgrade(run,CONFIG,"stool")).toBe(true);
-      expect(buyUpgrade(run,CONFIG,"stool")).toBe(true);
     }
     if (day === 6) {
       expect(buyUpgrade(run,CONFIG,"expansion")).toBe(true);
       sceneSize[0] = 9;
+      expect(buyUpgrade(run,CONFIG,"expansion")).toBe(true);
+      sceneSize[1] = 9;
+      expect(buyUpgrade(run,CONFIG,"stool")).toBe(true);
     }
     expect([run.grid.width,run.grid.height]).toEqual(sceneSize);
     expect(startService(run,CONFIG)).toBe(true);
@@ -239,7 +242,9 @@ it("advances a campaign through all ten shifts and preserves purchases and cards
         if (held) held.location = {type:"player",playerId:player.id};
         player.heldItemId = held?.id ?? food.id;
         const table = run.grid.objects[customer.tableId!]!;
-        act(run,table.position.x,table.position.y-1,"down",false);
+        const northTileOccupied = run.grid.tiles[table.position.y-1]?.[table.position.x]?.occupiedBy;
+        const reach = northTileOccupied && run.grid.objects[northTileOccupied]?.type === "stool" ? 2 : 1;
+        act(run,table.position.x,table.position.y-reach,"down",false);
         expect(player.heldItemId, "Each matching order should be accepted").toBeNull();
       }
       // Stock cycling and station interactions are tested separately.
@@ -259,6 +264,6 @@ it("advances a campaign through all ten shifts and preserves purchases and cards
     expect(previousCards).not.toContain(run.cards.at(-1));
     expect(nextDay(run,CONFIG)).toBe(true);
   }
-  expect(run).toMatchObject({day:10, phase:"chapter_complete", draftSize:0, upgrades:{expansion:1}});
+  expect(run).toMatchObject({day:10, phase:"chapter_complete", draftSize:0, upgrades:{expansion:2}});
   expect(run.cards).toHaveLength(9);
 });

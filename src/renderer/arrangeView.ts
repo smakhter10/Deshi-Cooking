@@ -19,14 +19,20 @@ export function createArrangeView(grid: GridState, assets: StallAssets) {
   cursor.add(preview, border);
   const originMaterial = new THREE.LineBasicMaterial({ color: 0xf4c074 });
   const origin = new THREE.LineLoop(borderGeometry, originMaterial);
-  group.add(cursor, origin);
+  const iconMaterial = new THREE.SpriteMaterial({ depthTest: false, depthWrite: false });
+  const icon = new THREE.Sprite(iconMaterial);
+  icon.name = "held-supply-icon";
+  icon.scale.set(0.43, 0.43, 1);
+  icon.renderOrder = 10;
+  icon.visible = false;
+  group.add(cursor, origin, icon);
   group.visible = false;
   let held: THREE.Group | null = null;
   let id: string | null = null;
 
   return {
     group,
-    sync(tile: GridPosition | null, allowed: boolean, furniture: GridObject | null, carrier: Position | null): void {
+    sync(tile: GridPosition | null, allowed: boolean, furniture: GridObject | null, carrier: Position | null, originTile: GridPosition | null, texture: THREE.Texture | null): void {
       group.visible = tile !== null;
       if (!tile) return;
       const world = gridToWorld(tile, grid);
@@ -46,14 +52,20 @@ export function createArrangeView(grid: GridState, assets: StallAssets) {
           group.add(held);
         }
       }
-      origin.visible = furniture !== null;
-      if (furniture) {
-        const from = gridToWorld(furniture.position, grid);
+      origin.visible = originTile !== null;
+      if (originTile) {
+        const from = gridToWorld(originTile, grid);
         origin.position.set(from.x, 0.026, from.z);
       }
+      if (iconMaterial.map !== texture) {
+        iconMaterial.map = texture;
+        iconMaterial.needsUpdate = true;
+      }
+      icon.visible = !!(held && carrier && texture);
       if (held && carrier) {
         const position = gridToWorld(carrier, grid);
         held.position.set(position.x, 1.22, position.z);
+        icon.position.set(position.x, 1.78, position.z);
       }
     },
     dispose(): void {
@@ -61,6 +73,7 @@ export function createArrangeView(grid: GridState, assets: StallAssets) {
       surface.dispose();
       lineMaterial.dispose();
       originMaterial.dispose();
+      iconMaterial.dispose();
       group.removeFromParent();
     },
   };

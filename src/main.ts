@@ -5,11 +5,12 @@ import { createPlayer } from "./core/player";
 import { createOnline, normalizeRoom, type OnlineFrame } from "./online";
 import { facedTile } from "./core/interaction";
 import {
-  activeCookingCatalog, arrangementTarget, beginPractice, buyUpgrade, callCustomer, canArrange, canReposition, choosePowerUp,
-  nextDay, reposition, startService, updateRun, type RunEvent, type RunState,
+  activeCookingCatalog, arrangementTarget, beginPractice, buyUpgrade, callCustomer, canArrange, canPlaceFurniture, choosePowerUp, liftFurniture,
+  nextDay, placeFurniture, restoreFurnitureLayout, startService, updateRun, type FurnitureCarry, type RunEvent, type RunState,
 } from "./core/run";
-import type { GameEvent, PlayerInput, Position } from "./core/types";
-import { CONFIG, INTERACTABLES, SURFACES, newDemo } from "./data/demo";
+import type { GameEvent, GridState, PlayerInput, Position } from "./core/types";
+import { foodArt } from "./data/art";
+import { CONFIG, INTERACTABLES, ITEMS, SUPPLIES, SURFACES, newDemo } from "./data/demo";
 import { InputManager, hasNativeKeyboardAction } from "./input/inputManager";
 import { createApplianceView } from "./renderer/applianceView";
 import { createBoardIndicators } from "./renderer/boardLabels";
@@ -90,7 +91,8 @@ async function bootstrap(): Promise<() => void> {
   let titleContext = true;
   let previousScreen: Screen = "title";
   let arranging = false;
-  let carry: { playerId: string; objectId: string } | null = null;
+  let carry: FurnitureCarry | null = null;
+  let layoutOriginal: GridState | null = null;
   let notice = "";
   let noticeUntil = 0;
   let accumulator = 0;
@@ -136,7 +138,7 @@ async function bootstrap(): Promise<() => void> {
     const customers = createServiceView(guestModels);
     const serviceParticles = createServiceParticles();
     const arrangement = createArrangeView(state.grid, stallAssets);
-    const supplies = createSupplyView(state, () => { sceneDirty = true; });
+    const supplies = createSupplyView(() => { sceneDirty = true; });
     const group = new Group();
     group.add(world.group, scenery.group, items.group, appliances.group, customers.group, serviceParticles.group, arrangement.group, supplies.group, ...playerViews.map(view => view.object));
     stage.scene.add(group);
@@ -188,9 +190,12 @@ async function bootstrap(): Promise<() => void> {
       }
       player.heldItemId = null;
     }
-    if (carry?.playerId === id) carry = null;
     player.isActive = false;
     delete player.velocity;
+    if (carry?.playerId === id && !cancelArrangement()) {
+      const replacement = state.players.find(candidate => candidate.isActive);
+      if (replacement) carry = { ...carry, playerId: replacement.id };
+    }
   }
 
   function receiveFrame(frame: OnlineFrame): void {
@@ -242,6 +247,7 @@ async function bootstrap(): Promise<() => void> {
       started = false;
       arranging = false;
       carry = null;
+      layoutOriginal = null;
       views = createViews();
     }
     if (next === "settings" || next === "guide") previousScreen = screen;
@@ -283,7 +289,7 @@ async function bootstrap(): Promise<() => void> {
     const seed = crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
     state = newDemo(seed, coOp, settings.relaxed);
     if (host) {
-      const spawns = [{x:5,y:6}, {x:4,y:6}, {x:5,y:5}, {x:3,y:6}];
+      const spawns = [{x:5,y:6}, {x:5,y:5}, {x:3,y:5}, {x:2,y:5}];
       state.players = online.roster.map((member, index) => createPlayer(member.id, spawns[index]!, "up"));
     }
     practiceOriginal = null;
@@ -291,6 +297,7 @@ async function bootstrap(): Promise<() => void> {
     views = createViews();
     arranging = false;
     carry = null;
+    layoutOriginal = null;
     started = true;
     input.coOp = coOp;
     notify("Pick up water and tea leaves from the pictured bins.");
@@ -299,6 +306,7 @@ async function bootstrap(): Promise<() => void> {
 
   function service(): void {
     if ((online.launched && !online.hosting) || screen !== "game" || state.phase !== "preparation") return;
+    if (arranging) return;
     if (!startService(state, CONFIG)) return;
     arranging = false;
     carry = null;
@@ -322,7 +330,7 @@ async function bootstrap(): Promise<() => void> {
       show("game");
       return;
     }
-    if (screen !== "game" || online.launched) return;
+    if (screen !== "game" || online.launched || arranging) return;
     const session = beginPractice(state, CONFIG, withPair);
     if (!session) {
       if (withPair) notify("Set out a table with two reachable stools to practice with two guests.");
@@ -369,8 +377,8 @@ async function bootstrap(): Promise<() => void> {
 
   function layout(): void {
     if ((online.launched && !online.hosting) || screen !== "game" || state.phase !== "preparation") return;
+    if (arranging && !cancelArrangement()) return;
     arranging = !arranging;
-    carry = null;
     if (arranging) notify("Face furniture and press Pick / Place to lift it.");
   }
 
@@ -387,8 +395,7 @@ async function bootstrap(): Promise<() => void> {
     screen(next) {
       if (online.launched && !online.hosting && next !== "title" && next !== "lobby") return;
       if (next === "pause" && screen !== "game") return;
-      if (next === "upgrades" && (screen !== "game" || state.phase !== "preparation")) return;
-      if (next === "upgrades") { arranging = false; carry = null; }
+      if (next === "upgrades" && (screen !== "game" || state.phase !== "preparation" || arranging)) return;
       if (next === "game") resume();
       else show(next);
     },
@@ -438,37 +445,58 @@ async function bootstrap(): Promise<() => void> {
     }
   };
 
+  function refreshLayoutWorld(): void {
+    views.world.dispose();
+    views.world.group.removeFromParent();
+    views.world = buildWorld(state.grid, stallAssets);
+    views.group.add(views.world.group);
+    worldRevision++;
+  }
+
+  function cancelArrangement(): boolean {
+    if (!layoutOriginal) return true;
+    if (!restoreFurnitureLayout(state, layoutOriginal)) {
+      notify("Step away from the original furniture spots to cancel.");
+      return false;
+    }
+    carry = null;
+    layoutOriginal = null;
+    refreshLayoutWorld();
+    notify("Move cancelled");
+    return true;
+  }
+
   function arrangeInputs(inputs: readonly PlayerInput[]): void {
     for (const frame of inputs) {
       const player = state.players.find(candidate => candidate.id === frame.playerId);
       if (!player?.isActive || (carry && carry.playerId !== player.id)) continue;
       if (frame.interact && carry) {
-        carry = null;
-        notify("Move cancelled");
+        cancelArrangement();
         continue;
       }
       if (!frame.pickUp) continue;
       if (carry) {
-        if (!reposition(state, carry.objectId, facedTile(state.grid, player))) {
+        const next = placeFurniture(state, carry, facedTile(state.grid, player));
+        if (next === undefined) {
           notify("Choose a green spot that keeps the stall accessible.");
           continue;
         }
-        carry = null;
-        views.world.dispose();
-        views.world.group.removeFromParent();
-        views.world = buildWorld(state.grid, stallAssets);
-        views.group.add(views.world.group);
-        worldRevision++;
-        notify("Furniture placed");
+        carry = next;
+        if (!carry) layoutOriginal = null;
+        refreshLayoutWorld();
+        notify(carry ? "Furniture swapped · place the one you picked up." : "Furniture placed");
         continue;
       }
       if (player.heldItemId) {
         notify("Put down your item before arranging furniture.");
         continue;
       }
-      const object = arrangementTarget(state, player);
-      if (!object || !canArrange(state, object.id)) continue;
-      carry = { playerId: player.id, objectId: object.id };
+      const original = structuredClone(state.grid);
+      const lifted = liftFurniture(state, player);
+      if (!lifted) continue;
+      carry = lifted;
+      layoutOriginal = original;
+      refreshLayoutWorld();
       notify("Find a green spot, then press Pick / Place.");
     }
   }
@@ -476,10 +504,9 @@ async function bootstrap(): Promise<() => void> {
   function arrangePreview() {
     const player = state.players.find(candidate => candidate.id === carry?.playerId) ?? state.players[0]!;
     const tile = facedTile(state.grid, player);
-    const furniture = carry ? state.grid.objects[carry.objectId] ?? null : null;
+    const furniture = carry?.object ?? null;
     const target = arrangementTarget(state, player);
-    const allowed = furniture ? canReposition(state, furniture.id, tile)
-      : !!target && !player.heldItemId && canArrange(state, target.id);
+    const allowed = carry ? canPlaceFurniture(state, carry, tile) : !!target && !player.heldItemId && canArrange(state, target.id);
     return { player, tile, furniture, allowed };
   }
 
@@ -502,8 +529,11 @@ async function bootstrap(): Promise<() => void> {
       const pick = controls === 0 ? "F" : "K";
       const use = controls === 0 ? "E" : "J";
       if (carry?.playerId === candidate.id) {
+        const ingredient = SUPPLIES[carry.object.id];
+        const artwork = carry.object.type === "bun_stand" ? "butter_bun" : ingredient;
         return [{ ...hand,
-          carried: t(INTERACTABLES[preview?.furniture?.type ?? ""]?.label ?? "Furniture"),
+          icon: artwork ? foodArt(artwork) : undefined,
+          carried: t(ingredient ? ITEMS.ingredients[ingredient].label : INTERACTABLES[carry.object.type]?.label ?? "Furniture"),
           actions: [{ key: pick, label: t(preview?.allowed ? "Place furniture" : "Find a green tile") }, { key: use, label: t("Cancel move") }],
         }];
       }
@@ -571,17 +601,18 @@ async function bootstrap(): Promise<() => void> {
     }
     const guestGlasses = views.customers.sync(state, screen === "game" ? (settings.motion ? 0.15 : animationDt) : 0, settings.motion);
     for (const prop of views.world.group.children) {
-      if (state.grid.objects[prop.name]) prop.visible = prop.name !== carry?.objectId;
+      if (state.grid.objects[prop.name]) prop.visible = prop.name !== carry?.object.id;
     }
     views.scenery.sync(screen === "game" ? animationDt : 0, settings.motion);
-    views.items.sync(state, animationDt, carry?.objectId, guestGlasses);
+    views.items.sync(state, animationDt, carry?.object.id, guestGlasses);
     views.serviceParticles.sync(state, views.items, animationDt, screen === "game" && !settings.motion);
-    views.supplies.sync();
+    views.supplies.sync(state);
     const preview = arranging ? arrangePreview() : null;
     views.arrangement.sync(preview?.tile ?? null, preview?.allowed ?? false,
-      preview?.furniture ?? null, preview?.player.position ?? null);
+      preview?.furniture ?? null, preview?.player.position ?? null, carry?.origin ?? null,
+      carry ? views.supplies.iconTexture(carry.object.id) : null);
     views.appliances.sync(state, animationDt);
-    labels.sync(state, activeCookingCatalog(state, CONFIG), screen === "game", views.items, carry?.objectId);
+    labels.sync(state, activeCookingCatalog(state, CONFIG), screen === "game", views.items, carry?.object.id);
     if (now - lastHud >= 75 && screen === "game") renderHud(now, preview);
     stage.render();
   }

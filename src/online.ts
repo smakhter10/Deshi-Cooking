@@ -1,5 +1,5 @@
 import type { Peer, DataConnection, PeerOptions } from "peerjs";
-import type { RunState } from "./core/run";
+import type { FurnitureCarry, RunState } from "./core/run";
 import type { PlayerInput } from "./core/types";
 
 export const APRONS = ["classic","indigo","leaf","marigold"] as const;
@@ -14,7 +14,7 @@ export interface OnlineFrame {
   revision: number;
   screen: ScreenState;
   arranging: boolean;
-  carry: { playerId: string; objectId: string } | null;
+  carry: FurnitureCarry | null;
 }
 interface Callbacks {
   changed(): void;

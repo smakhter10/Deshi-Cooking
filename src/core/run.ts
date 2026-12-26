@@ -1,6 +1,6 @@
 import { createIdleAppliance, releaseFinishedVessel, findStartableProcess, stepApplianceInteract, stepCooking, type CookingCatalog } from "./cooking";
 import {
-  addFurniture, ARRIVAL_GAP, canNavigate, CUSTOMER_PROGRESSION, expandStall, FINAL_DAY, isFurniture, LOSS_LIMIT,
+  addFurniture, ARRIVAL_GAP, canNavigate, CUSTOMER_PROGRESSION, expandStall, FINAL_DAY, isFurniture, LOSS_LIMIT, relocateReservedStations,
   POWER_UPS, serviceLimit, shopOffers, speedBonusPercent, type PowerUpId, type UpgradeId,
 } from "./chapter";
 import { getObject, getObjectAt, tileAtPosition } from "./grid";
@@ -11,15 +11,15 @@ import {
   type ItemCatalog, type SurfaceCatalog,
 } from "./items";
 import { formatMessage, type MessageFormatter } from "./message";
-import { stepPlayerMovement } from "./movement";
+import { PLAYER_RADIUS, stepPlayerMovement } from "./movement";
 import { routeMap, tileKey } from "./navigation";
-import { moveObject } from "./placement";
+import { placeObject, removeObject, validatePlacement } from "./placement";
 import type { RecipeDefinition } from "./recipes";
 import {
   assignPartySeats, CUSTOMER_MEAL_SECONDS, CUSTOMER_SIP_END, customerGlass, entranceOf, findSeats,
   followRoute, sendToExit, serveOrder, sharedTableSeats, type Customer,
 } from "./service";
-import type { ContainerItemState, DishType, GameEvent, GameState, GridPosition, IngredientType, ItemState, PlayerInput, PlayerState } from "./types";
+import type { ContainerItemState, DishType, GameEvent, GameState, GridObject, GridPosition, GridState, IngredientType, ItemState, PlayerInput, PlayerState } from "./types";
 
 export interface RunConfig {
   recipes: readonly RecipeDefinition[];
@@ -56,7 +56,7 @@ export interface RunState extends GameState {
   firstWashUsed: boolean;
   bonusTeaId?: string;
   discountUses: number;
-  reserved: GridPosition[];
+  reserved: (GridPosition & { id: string })[];
   seed: number;
   rng: number;
   phase: "preparation" | "service" | "shop" | "game_over" | "chapter_complete";
@@ -274,27 +274,74 @@ export function arrangementTarget(state: RunState, player: PlayerState) {
   return getObjectAt(state.grid, tile);
 }
 
+export interface FurnitureCarry {
+  playerId: string;
+  object: GridObject;
+  origin: GridPosition;
+}
+
 export function canArrange(state: RunState, objectId: string): boolean {
-  const object = getObject(state.grid, objectId);
-  return state.phase === "preparation" && !!object && object.type !== "ingredient_bin"
-    && object.type !== "bun_stand"
+  return state.phase === "preparation" && !!getObject(state.grid, objectId)
     && state.washing?.sinkId !== objectId
     && !state.appliances.some(appliance => appliance.objectId === objectId
       && (appliance.state === "preparing" || appliance.state === "cooking"));
 }
 
-export function canReposition(state: RunState, objectId: string, to: GridPosition): boolean {
-  if (!canArrange(state, objectId) || getItemsOnTile(state, to).length > 0
-    || state.players.some(player => Math.abs(player.position.x - to.x) < 0.78 && Math.abs(player.position.y - to.y) < 0.78)) return false;
-
-  if (tileKey(to) === tileKey(entranceOf(state.grid))) return false;
-  if (state.reserved.some(position => tileKey(position) === tileKey(to))) return false;
-  const grid = structuredClone(state.grid);
-  return moveObject(grid, objectId, to).valid && canNavigate(grid, state.players, state.reserved);
+export function liftFurniture(state: RunState, player: PlayerState): FurnitureCarry | null {
+  const target = arrangementTarget(state, player);
+  if (!player.isActive || player.heldItemId || !target || !canArrange(state, target.id)) return null;
+  const object = removeObject(state.grid, target.id)!;
+  return { playerId: player.id, object, origin: { ...object.position } };
 }
 
-export function reposition(state: RunState, objectId: string, to: GridPosition): boolean {
-  return canReposition(state, objectId, to) && moveObject(state.grid, objectId, to).valid;
+function overlapsPlayer(state: RunState, position: GridPosition): boolean {
+  const limit = 0.5 + PLAYER_RADIUS - 1e-6;
+  return state.players.some(player => player.isActive && Math.abs(player.position.x - position.x) < limit
+    && Math.abs(player.position.y - position.y) < limit);
+}
+
+function planFurniturePlacement(state: RunState, carry: FurnitureCarry, to: GridPosition) {
+  if (state.phase !== "preparation") return null;
+  const candidate = { ...carry.object, position: to };
+  const placement = validatePlacement(state.grid, candidate);
+  if (placement.positions.some(tile => overlapsPlayer(state, tile) || getItemsOnTile(state, tile).length > 0)) return null;
+  const occupied = new Set(placement.conflicts.map(conflict => conflict.occupantId));
+  const [occupantId] = occupied;
+  if (!placement.valid && (occupied.size !== 1 || !occupantId || !canArrange(state, occupantId))) return null;
+
+  const grid = structuredClone(state.grid);
+  const displaced = occupantId ? removeObject(grid, occupantId) : null;
+  if (!placeObject(grid, candidate).valid) return null;
+  const covered = state.reserved.some(spot => getObjectAt(grid, spot));
+  if (displaced) return covered ? null : { candidate, displaced, reserved: state.reserved };
+  const players = state.players.filter(player => player.isActive);
+  if (!canNavigate(grid, players)) return null;
+  const reserved = relocateReservedStations(grid, state.reserved, carry.origin);
+  if (!reserved) return null;
+  return { candidate, displaced, reserved };
+}
+
+export function canPlaceFurniture(state: RunState, carry: FurnitureCarry, to: GridPosition): boolean {
+  return planFurniturePlacement(state, carry, to) !== null;
+}
+
+/** A blocked placement leaves both the hand and the floor unchanged. */
+export function placeFurniture(state: RunState, carry: FurnitureCarry, to: GridPosition): FurnitureCarry | null | undefined {
+  const plan = planFurniturePlacement(state, carry, to);
+  if (!plan) return undefined;
+  if (plan.displaced) removeObject(state.grid, plan.displaced.id);
+  placeObject(state.grid, plan.candidate);
+  state.reserved = plan.reserved;
+  return plan.displaced ? { ...carry, object: plan.displaced } : null;
+}
+
+export function restoreFurnitureLayout(state: RunState, original: GridState): boolean {
+  if (original.tiles.some(row => row.some(tile => {
+    const object = tile.occupiedBy ? getObject(original, tile.occupiedBy) : undefined;
+    return object?.blocksMovement && overlapsPlayer(state, tile.position);
+  }))) return false;
+  Object.assign(state.grid, original);
+  return true;
 }
 
 export function availableSupply(state: RunState, config: RunConfig, id: string): IngredientType | null {
@@ -332,7 +379,7 @@ export function dishwareNeedsWash(state: RunState, item: ContainerItemState): bo
 
 export function pickupHint(state: RunState, player: PlayerState, config: RunConfig): string | null {
   const t = config.message ?? formatMessage;
-  const target = findInteractionTarget(state.grid, player, STATIONS);
+  const target = findInteractionTarget(state.grid, player, STATIONS, true);
   const held = getCarriedItem(state, player);
   if (target?.objectType === "bun_stand") return held ? null : t("Pick up {item}", { item: t("Butter Bun") });
   if (target?.objectType === "ingredient_bin") {
@@ -370,7 +417,7 @@ export function pickupHint(state: RunState, player: PlayerState, config: RunConf
 function handlePickup(state: RunState, player: PlayerState, config: RunConfig, events: GameEvent[], notices: RunEvent[]): void {
   const t = config.message ?? formatMessage;
   const held = getCarriedItem(state, player);
-  const target = findInteractionTarget(state.grid, player, STATIONS);
+  const target = findInteractionTarget(state.grid, player, STATIONS, true);
   if (target?.objectType === "bun_stand" && !held) {
     const id = "bun-" + (++state.itemSequence);
     state.items.push(createDishItem(id, "butter_bun", { type: "player", playerId: player.id }));
@@ -416,7 +463,7 @@ function handlePickup(state: RunState, player: PlayerState, config: RunConfig, e
 }
 
 function readyPortion(state: RunState, player: PlayerState, config: RunConfig) {
-  const target = findInteractionTarget(state.grid, player, STATIONS);
+  const target = findInteractionTarget(state.grid, player, STATIONS, true);
   const serving = getCarriedItem(state, player);
   if (!target || serving?.kind !== "container" || serving.burnt || serving.dirty || serving.inUse
     || getContainerContents(state, serving.id).length > 0) return null;
@@ -436,7 +483,7 @@ function readyPortion(state: RunState, player: PlayerState, config: RunConfig) {
 export function interactionHint(state: RunState, player: PlayerState, config: RunConfig): string | null {
   const t = config.message ?? formatMessage;
   if (canCallCustomer(state) && atEntrance(state, player)) return t(state.practiceTableId ? "Call next pair" : "Call next customer");
-  const faced = findInteractionTarget(state.grid, player, STATIONS);
+  const faced = findInteractionTarget(state.grid, player, STATIONS, true);
   const held = getCarriedItem(state, player);
   const portion = readyPortion(state, player, config);
   if (portion) return t("Fill with {item}", { item: t(getItemLabel(portion.food, config.items)) });
@@ -467,7 +514,7 @@ function serviceInteraction(
     notices.push({ type: "notice", text: t("Service bell rung") });
     return true;
   }
-  const faced = findInteractionTarget(state.grid, player, STATIONS);
+  const faced = findInteractionTarget(state.grid, player, STATIONS, true);
   if (!faced) return false;
   const held = getCarriedItem(state, player);
   const portion = readyPortion(state, player, config);

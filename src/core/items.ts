@@ -1,8 +1,8 @@
-import { getObject, getTile, isInBounds, tileAtPosition } from "./grid";
+import { getObject, getTile, isInBounds } from "./grid";
+import { facedWorkTile } from "./interaction";
 import type {
   ContainerItemState,
   ContainerType,
-  Direction,
   DishItemState,
   DishType,
   GameEvent,
@@ -102,15 +102,6 @@ export type ItemActionResult =
   | { readonly ok: true; readonly code: "ok"; readonly itemId: string }
   | { readonly ok: false; readonly code: ItemActionFailureCode };
 
-type FacingStep = Readonly<Record<Direction, GridPosition>>;
-
-const FACING_STEP: FacingStep = {
-  up: { x: 0, y: -1 },
-  down: { x: 0, y: 1 },
-  left: { x: -1, y: 0 },
-  right: { x: 1, y: 0 },
-};
-
 type DestinationResolution =
   | { readonly ok: true; readonly destination: ItemDestination }
   | { readonly ok: false; readonly code: PlacementFailureCode };
@@ -134,12 +125,6 @@ function footprintCovers(object: GridObject, x: number, y: number): boolean {
     x < object.position.x + object.width &&
     y < object.position.y + object.height
   );
-}
-
-function facedTile(grid: GameState["grid"], player: PlayerState): GridPosition {
-  const origin = tileAtPosition(grid, player.position);
-  const step = FACING_STEP[player.facing];
-  return { x: origin.x + step.x, y: origin.y + step.y };
 }
 
 function cloneLocation(location: ItemLocation): ItemLocation {
@@ -360,7 +345,7 @@ function resolveDestination(
 }
 
 function resolveFacedDestination(state: GameState, surfaces: SurfaceCatalog, player: PlayerState): DestinationResolution {
-  const faced = facedTile(state.grid, player);
+  const faced = facedWorkTile(state.grid, player);
   if (!isInBounds(state.grid, faced)) return { ok: false, code: "destination_invalid" };
   const tile = getTile(state.grid, faced.x, faced.y);
   if (!tile) return { ok: false, code: "destination_invalid" };
@@ -386,7 +371,7 @@ function resolveFacedDestination(state: GameState, surfaces: SurfaceCatalog, pla
 export function findPickUpCandidate(state: GameState, player: PlayerState, surfaces: SurfaceCatalog): ItemState | null {
   if (!player.isActive || player.heldItemId !== null) return null;
 
-  const faced = facedTile(state.grid, player);
+  const faced = facedWorkTile(state.grid, player);
   if (!isInBounds(state.grid, faced)) return null;
   const tile = getTile(state.grid, faced.x, faced.y);
   if (!tile) return null;
@@ -447,7 +432,7 @@ export function stepPlayerPickUp(
   if (!candidate) {
     // A surface/floor that holds only items tied up in an active cooking process
     // reports the lock rather than looking empty.
-    const faced = facedTile(state.grid, player);
+    const faced = facedWorkTile(state.grid, player);
     const tile = isInBounds(state.grid, faced) ? getTile(state.grid, faced.x, faced.y) : undefined;
     if (tile && tile.occupiedBy !== null) {
       const object = getObject(state.grid, tile.occupiedBy);
@@ -597,7 +582,7 @@ function findFacedContainer(
   player: PlayerState,
   surfaces: SurfaceCatalog,
 ): ContainerItemState | null {
-  const faced = facedTile(state.grid, player);
+  const faced = facedWorkTile(state.grid, player);
   if (!isInBounds(state.grid, faced)) return null;
   const tile = getTile(state.grid, faced.x, faced.y);
   if (!tile) return null;

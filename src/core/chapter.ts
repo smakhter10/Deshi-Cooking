@@ -1,7 +1,7 @@
-import { createGrid, getTile, setTileType } from "./grid";
+import { createGrid, getObjectAt, getTile, setTileType } from "./grid";
 import { neighbors, routeMap, tileKey } from "./navigation";
 import { placeObject } from "./placement";
-import { entranceOf, findSeats } from "./service";
+import { entranceOf, findSeats, hasTableAccess } from "./service";
 import type { RunState } from "./run";
 import type { GridObject, GridState } from "./types";
 
@@ -84,8 +84,58 @@ export function canNavigate(grid: GridState, players: RunState["players"], reser
     const key = tileKey({ x: Math.round(player.position.x), y: Math.round(player.position.y) });
     return reachable.has(key) || reserved.some(position => tileKey(position) === key);
   })
-    && Object.values(grid.objects).every(obj => neighbors(obj.position).some(tile => reachable.has(tileKey(tile))))
+    && Object.values(grid.objects).every(obj => obj.type === "table" ? hasTableAccess(grid, obj, reachable)
+      : neighbors(obj.position).some(tile => reachable.has(tileKey(tile))))
     && findSeats(grid, entrance).length > 0;
+}
+
+/** Keep existing unlock plans where possible, including the paths to them. */
+export function relocateReservedStations(
+  grid: GridState, reserved: RunState["reserved"], vacancy: GridObject["position"],
+): RunState["reserved"] | null {
+  const covered = reserved.filter(spot => getObjectAt(grid, spot));
+  const open = reserved.filter(spot => !getObjectAt(grid, spot));
+  if (!covered.length && canNavigate(grid, [], reserved)) return reserved;
+
+  const distance = (position: GridObject["position"]) => Math.abs(position.x - vacancy.x) + Math.abs(position.y - vacancy.y);
+  const places = grid.tiles.flat().filter(tile => tile.type === "floor" && tile.occupiedBy === null
+    && !tile.itemIds.length).map(tile => tile.position).sort((a,b) => distance(a) - distance(b));
+
+  function findSpots(moving: RunState["reserved"], planned: RunState["reserved"]): RunState["reserved"] | null {
+    if (!canNavigate(grid, [], planned)) return null;
+    const fixedKeys = new Set(planned.map(tileKey));
+    const free = places.filter(place => !fixedKeys.has(tileKey(place)));
+
+    // Future fixtures all block one tile, so test each footprint set once.
+    function fill(index: number, from: number, layout: RunState["reserved"]): RunState["reserved"] | null {
+      const station = moving[index];
+      if (!station) return layout;
+      for (let i = from; i <= free.length - (moving.length - index); i++) {
+        const next = [...layout, { ...free[i]!, id: station.id }];
+        if (!canNavigate(grid, [], next)) continue;
+        const result = fill(index + 1, i + 1, next);
+        if (result) return result;
+      }
+      return null;
+    }
+
+    return fill(0, 0, planned);
+  }
+
+  function choose(count: number, from: number, moving: RunState["reserved"]): RunState["reserved"] | null {
+    if (count === 0) return findSpots(moving, open.filter(spot => !moving.includes(spot)));
+    for (let i = from; i <= open.length - count; i++) {
+      const result = choose(count - 1, i + 1, [...moving, open[i]!]);
+      if (result) return result;
+    }
+    return null;
+  }
+
+  for (let count = 0; count <= open.length; count++) {
+    const result = choose(count, 0, covered);
+    if (result) return result;
+  }
+  return null;
 }
 
 export function addFurniture(state: RunState, type: "table" | "stool"): boolean {
@@ -108,7 +158,7 @@ export function addFurniture(state: RunState, type: "table" | "stool"): boolean 
     });
   }
   for (const {position} of floor) {
-    const object: GridObject = { id, type, position, width: 1, height: 1, blocksMovement: type === "table" };
+    const object: GridObject = { id, type, position, width: 1, height: 1, blocksMovement: true };
     const grid = structuredClone(state.grid);
     if (placeObject(grid, object).valid && canNavigate(grid, state.players, state.reserved)) {
       state.grid = grid;

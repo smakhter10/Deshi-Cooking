@@ -1,4 +1,4 @@
-import { tileAtPosition } from "./grid";
+import { getObjectAt, tileAtPosition } from "./grid";
 import { routeMap, routeTo, neighbors, tileKey } from "./navigation";
 import { getContainerContents, getItemsOnObject, getCarriedItem, getItem } from "./items";
 import type { RecipeDefinition } from "./recipes";
@@ -62,14 +62,21 @@ export function dishwareSeat(grid: GridState, item: ItemState): GridObject | und
   return stool?.type === "stool" && table?.type === "table" && isBeside(stool, table) ? stool : undefined;
 }
 
+export function hasTableAccess(grid: GridState, table: GridObject, reachable: ReadonlyMap<string, unknown>): boolean {
+  return neighbors(table.position).some(tile => {
+    if (reachable.has(tileKey(tile))) return true;
+    return getObjectAt(grid, tile)?.type === "stool" &&
+      reachable.has(tileKey({ x: 2*tile.x - table.position.x, y: 2*tile.y - table.position.y }));
+  });
+}
+
 export function findSeats(grid: GridState, entrance: GridPosition): Seat[] {
   const parents = routeMap(grid, entrance);
   return Object.values(grid.objects).flatMap(stool => {
     if (stool.type !== "stool") return [];
     const table = Object.values(grid.objects)
       .filter(object => object.type === "table")
-      .find(object => isBeside(stool, object)
-        && neighbors(object.position).some(tile => parents.has(tileKey(tile))));
+      .find(object => isBeside(stool, object) && hasTableAccess(grid, object, parents));
     if (!table) return [];
     const approaches = neighbors(stool.position).flatMap(approach => {
       const route = routeTo(parents, approach);
@@ -89,7 +96,7 @@ export function assignPartySeats(state: GameState, customers: Customer[], party:
     && getItemsOnObject(state, seat.table.id).length === 0);
   for (const seat of open) {
     const tableId = seat.table.id;
-    const places = open.filter(other => other.table.id === tableId);
+    const places = open.filter(other => other.table.id === tableId).sort((a, b) => a.route.length - b.route.length);
     if (places.length < party.length) continue;
 
     for (const [index, customer] of party.entries()) {

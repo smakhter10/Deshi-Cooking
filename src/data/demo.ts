@@ -79,7 +79,7 @@ export const SUPPLY_ORDER: readonly IngredientType[] = ["water", "tea_leaves", "
 export const SUPPLIES: Readonly<Record<string, IngredientType>> = Object.fromEntries(SUPPLY_ORDER.map(type => ["bin-" + type, type]));
 
 function install(grid: GridState, id: string, type: string, x: number, y: number): void {
-  const object: GridObject = { id, type, position: { x,y }, width: 1, height: 1, blocksMovement: type !== "stool" };
+  const object: GridObject = { id, type, position: { x,y }, width: 1, height: 1, blocksMovement: true };
   if (!placeObject(grid, object).valid) throw new Error("Unable to install " + object.id);
 }
 
@@ -88,14 +88,16 @@ const unlocks = [
   { day: 6, id: "bin-premade_dough", type: "ingredient_bin", x: 1, y: 4 },
   { day: 6, id: "bin-potato", type: "ingredient_bin", x: 1, y: 5 },
   { day: 6, id: "fryer-1", type: "fryer", x: 6, y: 3 },
-  { day: 6, id: "plate-rack-1", type: "dish_rack", x: 6, y: 4 },
+  { day: 6, id: "plate-rack-1", type: "dish_rack", x: 6, y: 5 },
 ];
 
 function prepareDay(state: RunState): void {
   for (const {day,id,type,x,y} of unlocks) {
-    if (state.day >= day && !state.grid.objects[id]) install(state.grid,id,type,x,y);
+    if (state.day < day || state.grid.objects[id]) continue;
+    const spot = state.reserved.find(entry => entry.id === id) ?? { x,y };
+    install(state.grid,id,type,spot.x,spot.y);
   }
-  state.reserved = unlocks.filter(entry => entry.day > state.day).map(({x,y}) => ({x,y}));
+  state.reserved = state.reserved.filter(entry => !state.grid.objects[entry.id]);
   state.appliances = createPrototypeAppliances(state.grid, ["stove","fryer"], PROCESSES);
 }
 
@@ -128,18 +130,19 @@ export function newDemo(seed: number, coOp: boolean, relaxed: boolean) {
   install(grid,"stove-1","stove",4,1);
   install(grid,"tea-counter-1","cup_holder",5,1);
   install(grid,"wash-station-1","wash_station",6,1);
-  install(grid,"trash-1","trash_bin",6,5);
-  install(grid,"prep-1","prep_counter",2,3);
+  install(grid,"trash-1","trash_bin",6,6);
+  install(grid,"prep-1","prep_counter",3,3);
   install(grid,"table-1","table",4,4);
   install(grid,"stool-1","stool",3,4);
   install(grid,"stool-2","stool",4,5);
-  install(grid,"table-2","table",2,5);
-  install(grid,"stool-3","stool",2,4);
-  install(grid,"stool-4","stool",2,6);
+  install(grid,"table-2","table",3,6);
+  install(grid,"stool-3","stool",2,6);
+  install(grid,"stool-4","stool",4,6);
 
   const players = [createPlayer("player-1", { x: 5, y: 6 }, "up")];
-  if (coOp) players.push(createPlayer("player-2", { x: 4, y: 6 }, "up"));
+  if (coOp) players.push(createPlayer("player-2", { x: 5, y: 5 }, "up"));
   const state = createRun({grid, players, appliances: [], items: startingItems()}, seed, relaxed);
+  state.reserved = unlocks.map(({id,x,y}) => ({id,x,y}));
   prepareDay(state);
   return state;
 }

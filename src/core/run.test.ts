@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { canNavigate } from "./chapter";
+import { isTileWalkable } from "./grid";
 import { CONFIG, SUPPLY_ORDER, newDemo } from "../data/demo";
 import { createContainerItem, getContainerContents, getItem, getItemsOnObject } from "./items";
 import { neighbors, routeMap, tileKey } from "./navigation";
-import { moveObject } from "./placement";
-import { beginPractice, buyUpgrade, callCustomer, choosePowerUp, menuFor, nextDay, canReposition, reposition, startService, updateRun, type RunState } from "./run";
+import { moveObject, placeObject } from "./placement";
+import { beginPractice, buyUpgrade, callCustomer, choosePowerUp, menuFor, nextDay, canPlaceFurniture, liftFurniture, placeFurniture, restoreFurnitureLayout, startService, updateRun, type RunState } from "./run";
 import { entranceOf, findSeats } from "./service";
 import type { Direction, PlayerInput } from "./types";
 
@@ -11,10 +13,10 @@ const DT = 1 / 30;
 const rack = [5, 2, "up"] as const;
 const stove = [4, 2, "up"] as const;
 const sink = [6, 2, "up"] as const;
-const trash = [5, 5, "right"] as const;
-const prep = [2, 2, "down"] as const;
+const trash = [5, 6, "right"] as const;
+const prep = [3, 2, "down"] as const;
 const tableOne = [4, 3, "down"] as const;
-const tableTwo = [2, 4, "down"] as const;
+const tableTwo = [3, 5, "down"] as const;
 
 function scenario(state: RunState, mode: "tea" | "pair" | "mixed"): void {
   expect(startService(state, CONFIG)).toBe(true);
@@ -342,15 +344,120 @@ describe("playable demo", () => {
     action(run, ...rack, "pickUp", 1);
     expect(run.players[0]?.heldItemId).toBe("ingredient-1");
     expect(run.players[1]?.heldItemId).toBe("cup-4");
-    expect(reposition(run, "stool-1", { x: 5, y: 7 })).toBe(false);
-    expect(canReposition(run, "stool-1", { x: 2, y: 4 })).toBe(false);
-    expect(canReposition(run, "stool-1", { x: 3, y: 5 })).toBe(true);
-    expect(run.grid.objects["stool-1"]?.position).toEqual({ x: 3, y: 4 });
-    expect(reposition(run, "stool-1", { x: 3, y: 5 })).toBe(true);
-    expect(canReposition(run, "bin-water", { x: 4, y: 3 })).toBe(false);
-    expect(findSeats(run.grid, entranceOf(run.grid)).length).toBeGreaterThan(0);
-    startService(run, CONFIG);
-    expect(reposition(run, "stool-1", { x: 3, y: 3 })).toBe(false);
+    const player = run.players[0]!;
+    player.position = { x: 3, y: 3 };
+    player.facing = "down";
+    expect(liftFurniture(run, player)).toBeNull();
+    player.heldItemId = null;
+    expect(startService(run, CONFIG)).toBe(true);
+    expect(liftFurniture(run, player)).toBeNull();
+  });
+
+  it("lifts a prep counter off the grid and swaps it with the wall-side sink", () => {
+    const run = newDemo(28, false, false);
+    const player = run.players[0]!;
+    const stock = createContainerItem("prep-plate", "plate", { type: "object", objectId: "prep-1" });
+    run.items.push(stock);
+    player.position = { x: 3, y: 2 };
+    player.facing = "down";
+    const oldLayout = structuredClone(run.grid);
+    const carry = liftFurniture(run, player)!;
+    expect(carry.object.id).toBe("prep-1");
+    expect(isTileWalkable(run.grid, 3, 3)).toBe(true);
+    tick(run,.38,[{ playerId: player.id, moveX: 0, moveY: 1, interact: false, pickUp: false,
+      drop: false, load: false, unload: false, confirm: false }]);
+    expect(player.position.y).toBeGreaterThan(3);
+    expect(restoreFurnitureLayout(run, oldLayout)).toBe(false);
+    player.position = { x: 6, y: 2 };
+    expect(placeFurniture(run, carry, { x: 6, y: 0 })).toBeUndefined();
+    const exchanged = placeFurniture(run, carry, { x: 6, y: 1 })!;
+    expect(exchanged.object.id).toBe("wash-station-1");
+    expect(exchanged.origin).toEqual({ x: 3, y: 3 });
+    expect(run.grid.objects["wash-station-1"]).toBeUndefined();
+    expect(run.grid.objects["prep-1"]?.position).toEqual({ x: 6, y: 1 });
+    expect(getItemsOnObject(run, "prep-1")).toEqual([stock]);
+    expect(placeFurniture(run, exchanged, { x: 3, y: 3 })).toBeNull();
+    expect(run.grid.objects["wash-station-1"]?.position).toEqual({ x: 3, y: 3 });
+  });
+
+  it("lets a counter occupy the wall-side bun stand reservation without losing the Day 4 unlock", () => {
+    const run = newDemo(20, false, false);
+    const player = run.players[0]!;
+    const spot = { x: 1, y: 3 };
+    expect(run.reserved.find(station => station.id === "bun-stand")).toEqual({ ...spot, id: "bun-stand" });
+    player.position = { x: 3, y: 2 };
+    player.facing = "down";
+    const counter = liftFurniture(run, player)!;
+    player.position = { x: 2, y: 3 };
+    player.facing = "left";
+    expect(canPlaceFurniture(run, counter, spot)).toBe(true);
+    expect(run.reserved.find(station => station.id === "bun-stand")).toEqual({ ...spot, id: "bun-stand" });
+    expect(placeFurniture(run, counter, spot)).toBeNull();
+    const { id, ...replacement } = run.reserved.find(station => station.id === "bun-stand")!;
+    expect(replacement).not.toEqual(spot);
+    run.day = 3;
+    run.phase = "shop";
+    expect(nextDay(run, CONFIG)).toBe(true);
+    expect(run.grid.objects[id]?.position).toEqual(replacement);
+    expect(run.grid.objects["prep-1"]?.position).toEqual(spot);
+    expect(run.reserved.some(station => station.id === id)).toBe(false);
+  });
+
+  it.each([
+    { target: { x: 3, y: 5 }, from: { x: 2, y: 5 }, facing: "right", furniture: "stool-4" },
+    { target: { x: 2, y: 3 }, from: { x: 2, y: 2 }, facing: "down", furniture: "prep-1" },
+    { target: { x: 5, y: 3 }, from: { x: 5, y: 2 }, facing: "down", furniture: "prep-1" },
+  ] as const)("keeps $target available by rerouting future stations around $furniture", ({target, from, facing, furniture}) => {
+    const run = newDemo(28, false, false);
+    const player = run.players[0]!;
+    if (furniture === "stool-4") {
+      expect(moveObject(run.grid, "stool-2", { x: 5, y: 4 }).valid).toBe(true);
+      player.position = { x: 5, y: 6 };
+      player.facing = "left";
+    } else {
+      player.position = { x: 3, y: 2 };
+      player.facing = "down";
+    }
+    const held = liftFurniture(run, player)!;
+    expect(held.object.id).toBe(furniture);
+    player.position = { ...from };
+    player.facing = facing;
+    const simulated = structuredClone(run.grid);
+    expect(placeObject(simulated, { ...held.object, position: target }).valid).toBe(true);
+    expect(canNavigate(simulated, [])).toBe(true);
+    expect(canNavigate(simulated, [], run.reserved)).toBe(false);
+
+    const oldPlan = structuredClone(run.reserved);
+    expect(canPlaceFurniture(run, held, target)).toBe(true);
+    expect(run.reserved).toEqual(oldPlan);
+    expect(placeFurniture(run, held, target)).toBeNull();
+    expect(run.grid.objects[furniture]?.position).toEqual(target);
+    expect(canNavigate(run.grid, [], run.reserved)).toBe(true);
+    expect(run.reserved).not.toEqual(oldPlan);
+
+    for (const day of [3, 5]) {
+      run.day = day;
+      run.phase = "shop";
+      expect(nextDay(run, CONFIG)).toBe(true);
+      expect(canNavigate(run.grid, run.players)).toBe(true);
+      expect(run.grid.objects[furniture]?.position).toEqual(target);
+    }
+    expect(run.reserved).toHaveLength(0);
+  });
+
+  it("moves a wall-side ingredient box and restores its footprint when cancelled", () => {
+    const run = newDemo(28, false, false);
+    const original = structuredClone(run.grid);
+    const player = run.players[0]!;
+    player.position = { x: 1, y: 2 };
+    player.facing = "up";
+    const bin = liftFurniture(run, player)!;
+    expect(bin.object.id).toBe("bin-water");
+    expect(isTileWalkable(run.grid, 1, 1)).toBe(true);
+    expect(placeFurniture(run, bin, { x: 6, y: 4 })).toBeNull();
+    expect(run.grid.objects["bin-water"]?.position).toEqual({ x: 6, y: 4 });
+    expect(restoreFurnitureLayout(run, original)).toBe(true);
+    expect(run.grid).toEqual(original);
   });
 
   it("prevents a second portion from one batch", () => {
@@ -382,17 +489,16 @@ describe("playable demo", () => {
     tick(run, 2);
     expect(run.customers.slice(1)).toMatchObject([{ status: "waiting", tableId: null }, { status: "waiting", tableId: null }]);
     run.items.splice(run.items.indexOf(dirtyCup), 1);
-    tick(run, 5);
-    expect(run.customers.slice(1)).toMatchObject([
-      { status: "ordering", tableId: "table-2", seatId: "stool-3" },
-      { status: "ordering", tableId: "table-2", seatId: "stool-4" },
-    ]);
+    tick(run, 6);
+    const guests = run.customers.slice(1);
+    expect(guests.every(customer => customer.status === "ordering" && customer.tableId === "table-2")).toBe(true);
+    expect(guests.map(customer => customer.seatId).sort()).toEqual(["stool-3", "stool-4"]);
   });
 
   it("keeps the first tea on the table, then lets a normal service pair drink and leave together", () => {
     const run = newDemo(1000, false, false);
     scenario(run, "pair");
-    tick(run, 5);
+    tick(run, 8);
     const [lal, dudh] = run.customers;
     expect(lal).toMatchObject({ status: "ordering", dish: "lal_cha", tableId: "table-1" });
     expect(dudh).toMatchObject({ status: "ordering", dish: "dudh_cha", tableId: "table-1" });

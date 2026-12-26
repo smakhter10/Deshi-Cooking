@@ -1,4 +1,4 @@
-import { getObject, getTile, tileAtPosition } from "./grid";
+import { getObject, getObjectAt, getTile, tileAtPosition } from "./grid";
 import type {
   Direction,
   GameEvent,
@@ -55,6 +55,15 @@ export function facedTile(grid: GridState, player: PlayerState): GridPosition {
   return { x: origin.x + step.x, y: origin.y + step.y };
 }
 
+/** A table can be served or cleared from the aisle directly behind a stool. */
+export function facedWorkTile(grid: GridState, player: PlayerState): GridPosition {
+  const tile = facedTile(grid, player);
+  if (getObjectAt(grid, tile)?.type !== "stool") return tile;
+  const step = FACING_STEP[player.facing];
+  const behind = { x: tile.x + step.x, y: tile.y + step.y };
+  return getObjectAt(grid, behind)?.type === "table" ? behind : tile;
+}
+
 function footprintCovers(object: GridObject, x: number, y: number): boolean {
   return (
     x >= object.position.x &&
@@ -77,10 +86,11 @@ export function findInteractionTarget(
   grid: GridState,
   player: PlayerState,
   catalog: InteractionCatalog,
+  reachTables = false,
 ): InteractionTarget | null {
   if (!player.isActive) return null;
 
-  const { x: tileX, y: tileY } = facedTile(grid, player);
+  const { x: tileX, y: tileY } = reachTables ? facedWorkTile(grid, player) : facedTile(grid, player);
   const tile = getTile(grid, tileX, tileY);
   if (!tile || tile.occupiedBy === null) return null;
 
