@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createPrototypeLayout, PLAYER_SPAWN } from "../data/layout";
+import { newDemo } from "../data/demo";
 import { createGrid, isTileWalkable, setTileType, tileAtPosition } from "./grid";
 import { placeObject } from "./placement";
 import {
@@ -63,13 +64,18 @@ describe("stepPlayerMovement", () => {
     const grid = createGrid(8, 8);
     const player = createPlayer("p1", { x: 2, y: 2 }, "up");
 
-    run(grid, player, 1, 0, 30); // one second to the right
-    expect(player.position.x).toBeCloseTo(2 + PLAYER_SPEED, 5);
+    run(grid, player, 1, 0, 30); // one second to the right, including a short acceleration ramp
+    expect(player.position.x).toBeGreaterThan(2 + PLAYER_SPEED - 0.15);
+    expect(player.position.x).toBeLessThan(2 + PLAYER_SPEED);
+    expect(player.velocity?.x).toBeCloseTo(PLAYER_SPEED);
     expect(player.position.y).toBeCloseTo(2, 5);
     expect(player.facing).toBe("right");
 
     run(grid, player, 0, 1, 15); // half a second down
-    expect(player.position.y).toBeCloseTo(2 + PLAYER_SPEED / 2, 5);
+    expect(player.position.y).toBeGreaterThan(2 + PLAYER_SPEED / 2 - 0.20);
+    expect(player.position.y).toBeLessThan(2 + PLAYER_SPEED / 2);
+    expect(player.velocity?.x).toBeCloseTo(0);
+    expect(player.velocity?.y).toBeCloseTo(PLAYER_SPEED);
     expect(player.facing).toBe("down");
   });
 
@@ -78,9 +84,60 @@ describe("stepPlayerMovement", () => {
     const player = createPlayer("p1", { x: 1, y: 2 }, "down");
     run(grid, player, -1, 1, 30);
     expect(player.position.x).toBeCloseTo(0.5 + PLAYER_RADIUS);
-    expect(player.position.y).toBeCloseTo(2 + PLAYER_SPEED * Math.SQRT1_2);
+    expect(player.position.y).toBeGreaterThan(2 + PLAYER_SPEED * Math.SQRT1_2 - 0.12);
+    expect(player.position.y).toBeLessThan(2 + PLAYER_SPEED * Math.SQRT1_2);
     expect(player.heading).toBeCloseTo(-Math.PI / 4);
     expect(player.facing).toBe("down");
+  });
+
+  it.each([false, true])("starts and stops in all eight directions (carrying mug: %s)", carrying => {
+    const grid = createGrid(12, 12);
+    for (const [mx, my] of [[1,0], [1,1], [0,1], [-1,1], [-1,0], [-1,-1], [0,-1], [1,-1]] as const) {
+      const player = createPlayer("p1", { x: 6, y: 6 });
+      if (carrying) player.heldItemId = "cup-1";
+      run(grid, player, mx, my, 1, 1 / 60);
+      const firstStep = Math.hypot(player.position.x - 6, player.position.y - 6);
+      expect(firstStep).toBeGreaterThan(0);
+      expect(firstStep).toBeLessThan(PLAYER_SPEED / 60);
+      run(grid, player, mx, my, 20, 1 / 60);
+      const dx = player.position.x - 6;
+      const dy = player.position.y - 6;
+      const distance = Math.hypot(dx, dy);
+      expect(dx / distance).toBeCloseTo(mx / Math.hypot(mx, my));
+      expect(dy / distance).toBeCloseTo(my / Math.hypot(mx, my));
+      expect(Math.hypot(player.velocity!.x, player.velocity!.y)).toBeCloseTo(PLAYER_SPEED);
+
+      const release = { ...player.position };
+      run(grid, player, 0, 0, 4, 1 / 60);
+      const glide = Math.hypot(player.position.x - release.x, player.position.y - release.y);
+      expect(glide).toBeGreaterThan(0);
+      expect(glide).toBeLessThan(0.1);
+      expect(player.velocity).toBeUndefined();
+      const stop = { ...player.position };
+      run(grid, player, 0, 0, 6, 1 / 60);
+      expect(player.position).toEqual(stop);
+    }
+  });
+
+  it.each([false, true])("slides around the real prep counters (carrying mug: %s)", carrying => {
+    const { grid, players } = newDemo(1, false, false);
+    const player = players[0]!;
+    player.position = { x: 5, y: 3.5 };
+    if (carrying) player.heldItemId = "cup-1";
+
+    run(grid, player, 1, -1, 16, 1 / 60);
+    expect(player.position.x).toBeCloseTo(5.5 - PLAYER_RADIUS);
+    expect(player.position.y).toBeLessThan(3);
+    run(grid, player, 1, -1, 24, 1 / 60);
+    expect(player.position.y).toBeLessThan(3 - 0.5 - PLAYER_RADIUS);
+    expect(player.position.x).toBeGreaterThan(5.5 - PLAYER_RADIUS);
+    run(grid, player, 1, 0, 55, 1 / 60);
+    expect(player.position.x).toBeGreaterThan(7.5 + PLAYER_RADIUS);
+    run(grid, player, 0, 1, 49, 1 / 60);
+    // The lane ends at the stool across from the counters.
+    expect(player.position.y).toBeCloseTo(4.5 - PLAYER_RADIUS);
+    expect(player.velocity).toBeUndefined();
+    expect(isTileWalkable(grid, Math.round(player.position.x), Math.round(player.position.y))).toBe(true);
   });
 
   it("keeps its facing when there is no input", () => {

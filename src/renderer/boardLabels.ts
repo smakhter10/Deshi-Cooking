@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { gridToWorld } from "../core/coords";
 import { getPhaseDuration, getPhaseProgress, type CookingCatalog } from "../core/cooking";
 import { getContainerContents, getItemsOnObject } from "../core/items";
-import { dishwareAtSink, dishwareNeedsWash, WASH_SECONDS, type RunState } from "../core/run";
+import { dishwareAtSink, dishwareNeedsWash, washDuration, type RunState } from "../core/run";
 import type { Position } from "../core/types";
 import { foodArt } from "../data/art";
 import { ITEMS } from "../data/demo";
@@ -125,7 +125,7 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
           body.append(message, document.createElement("i"));
           label.replaceChildren(icon, body);
         }
-        const percent = wash ? Math.min(99, Math.floor(wash.elapsed / WASH_SECONDS * 100)) : phase === "ready" ? 100 : 0;
+        const percent = wash ? Math.min(99, Math.floor(wash.elapsed / washDuration(state) * 100)) : phase === "ready" ? 100 : 0;
         label.style.setProperty("--progress", percent + "%");
       }
 

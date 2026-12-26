@@ -76,12 +76,14 @@ function measureFrame(context: CanvasRenderingContext2D, image: HTMLImageElement
   };
 }
 
-export async function loadCharacterArt() {
+export async function loadCharacterArt({ guestsOnly = false }: { guestsOnly?: boolean } = {}) {
   const loader = new THREE.TextureLoader();
-  const frameContext = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const frameContext = guestsOnly ? null : document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const frameBounds = new Map<string, FrameBounds>();
   const folder = import.meta.env.BASE_URL + "assets/actors/";
-  const pairs = Object.entries(FRAMES).flatMap(([actor, frames]) => frames.map(frame => [actor, frame] as const));
+  const pairs = Object.entries(FRAMES)
+    .filter(([actor]) => !guestsOnly || actor === "guest-indigo" || actor === "guest-ochre")
+    .flatMap(([actor, frames]) => frames.map(frame => [actor, frame] as const));
   const [sprites, masks] = await Promise.all([
     Promise.all(pairs.map(async ([actor, frame]) => {
       const texture = await loader.loadAsync(folder + actor + "-" + frame + ".png");
@@ -115,16 +117,14 @@ export async function loadCharacterArt() {
         // Keep the carrying hands registered to the same pose as the item anchor.
         const poses: { frame: string; legs: string; mirror?: boolean }[] = [
           { frame: "carry-step", legs: "carry-step" },
+          { frame: "carry-step-return", legs: headOn ? "carry-step" : "stride-b", mirror: headOn },
         ];
         if (!threeQuarter) poses.push(
           { frame: "stride-a", legs: "stride-a" },
           { frame: "passing", legs: "passing" },
           { frame: "stride-b", legs: mirrorStride ? "stride-a" : "stride-b", mirror: mirrorStride },
         );
-        if (headOn) poses.push(
-          { frame: "passing-return", legs: "passing", mirror: true },
-          { frame: "carry-step-return", legs: "carry-step", mirror: true },
-        );
+        if (headOn) poses.push({ frame: "passing-return", legs: "passing", mirror: true });
         for (const pose of poses) {
           const rest = view + (pose.frame.startsWith("carry") ? "-carry" : "-idle");
           const stride = view + "-" + pose.legs;

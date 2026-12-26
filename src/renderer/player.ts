@@ -1,11 +1,12 @@
 import * as THREE from "three";
-import { gridToWorld, type GridSize } from "../core/coords";
-import type { Direction, PlayerState, Position } from "../core/types";
+import type { GridSize } from "../core/coords";
+import { PLAYER_SPEED } from "../core/movement";
+import type { PlayerState, Position } from "../core/types";
 import type { ActorName, CharacterArt } from "./characterArt";
 import { applyClothingPalette, cssPalette } from "./clothingPalette";
 import { disposeGeometries, torus } from "./meshKit";
+import { PlayerMotion } from "./playerMotion";
 
-const ANGLES: Record<Direction, number> = { down: 0, right: Math.PI / 2, up: Math.PI, left: -Math.PI / 2 };
 const CAMERA_HEADING = Math.PI / 4;
 const SPRITE_MIDPOINT = 0.475;
 const SPRITE_TOP = SPRITE_MIDPOINT + 0.5;
@@ -16,6 +17,7 @@ const COOK_FOOT_ROW = 245 / 256;
 const WALK_SEQUENCE = ["stride-a", "passing", "stride-b", "passing"] as const;
 const COOK_VIEWS = ["straight-front", "front", "profile", "rear", "straight-rear", "rear", "profile", "front"] as const;
 const HEAD_ON_WALK = ["stride-a", "passing", "stride-b", "passing-return"] as const;
+const CARRY_WALK = ["carry-step", "carry", "carry-step-return", "carry"] as const;
 
 // Stool surface in tea-stall.glb, with the hip pivots measured in the 256px sprites.
 const STOOL_TOP = 0.433;
@@ -104,8 +106,7 @@ export class CharacterSprite {
     const side = cook ? (octant > 4 ? -1 : 1) : Math.sin(viewAngle) >= 0 ? 1 : -1;
     const stepIndex = Math.floor(this.walkTime * 9) % WALK_SEQUENCE.length;
     const headOn = view === "straight-front" || view === "straight-rear";
-    const stance = carrying
-      ? (moving && stepIndex % 2 === 0 ? (headOn && stepIndex === 2 ? "carry-step-return" : "carry-step") : "carry")
+    const stance = carrying ? (moving ? CARRY_WALK[stepIndex] : "carry")
       : moving ? (headOn ? HEAD_ON_WALK[stepIndex] : WALK_SEQUENCE[stepIndex]) : "idle";
     const seatedView = front ? "front" : "rear";
     const drinking = seated && !cook && drink ? DRINK_ALIGNMENT[this.actor][seatedView] : undefined;
@@ -163,19 +164,19 @@ export class CharacterSprite {
 }
 
 export class PlayerRenderer extends CharacterSprite {
+  private readonly motion: PlayerMotion;
+
   constructor(
-    private readonly grid: GridSize, index: number, indigo: boolean, art: CharacterArt, camera: THREE.Camera,
+    grid: GridSize, index: number, indigo: boolean, art: CharacterArt, camera: THREE.Camera,
   ) {
     const actor = index === 0 ? "ratan" : "mili";
     super(art, actor, camera, index === 0 ? 0x6bddad : 0xe8a877, indigo ? cssPalette("--staff-apron-indigo") : undefined);
+    this.motion = new PlayerMotion(grid);
   }
 
   sync(player: PlayerState, previous: Position, alpha: number, dt: number, reducedMotion: boolean): void {
-    const dx = player.position.x - previous.x;
-    const dy = player.position.y - previous.y;
-    const world = gridToWorld({ x: previous.x + dx * alpha, y: previous.y + dy * alpha }, this.grid);
-    this.object.position.set(world.x, 0, world.z);
-    this.pose(player.heading ?? ANGLES[player.facing], !reducedMotion && Math.hypot(dx, dy) > 0.001, player.heldItemId !== null, false, dt);
+    const { heading, moving, travel } = this.motion.sync(this.object.position, player, previous, alpha, dt, reducedMotion);
+    this.pose(heading, moving && !reducedMotion, player.heldItemId !== null, false, travel / PLAYER_SPEED);
   }
 }
 

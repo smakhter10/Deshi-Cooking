@@ -134,6 +134,54 @@ describe("playable demo", () => {
     expect(run.grid.objects[holder.id]?.position).toEqual({ x: 1, y: 2 });
   });
 
+  it("still requires washing a served glass when the Rinse Rack is installed", () => {
+    const run = newDemo(7, false, false);
+    run.upgrades.push("wash");
+    const player = run.players[0]!;
+    expect(startService(run, CONFIG)).toBe(true);
+    tick(run, 5);
+    const first = firstOrder(run);
+    makeTea(run, "lal_cha");
+    const usedGlass = player.heldItemId!;
+    const seatId = first.customer.seatId;
+    action(run, ...first.spot, "interact");
+    tick(run, 4);
+
+    expect(getItem(run, usedGlass)).toMatchObject({ dirty: true, location: { seatId } });
+    expect(getItemsOnObject(run, "tea-counter-1")).toMatchObject([{ type: "cup" }]);
+    action(run, ...first.spot, "pickUp");
+    action(run, 1, 4, "up", "pickUp");
+    expect(player.heldItemId).toBe(usedGlass);
+
+    action(run, 6, 4, "up", "pickUp");
+    expect(player.heldItemId).toBeNull();
+    loadIngredients(run, "lal_cha");
+    tick(run, 8.1);
+    action(run, 6, 4, "up", "pickUp");
+    expect(player.heldItemId).toBe(usedGlass);
+    action(run, 2, 4, "up", "interact");
+    expect(getContainerContents(run, usedGlass)).toHaveLength(0);
+    expect(getItem(run, usedGlass)).toMatchObject({ dirty: true });
+
+    action(run, 3, 4, "up", "interact");
+    expect(player.heldItemId).toBeNull();
+    tick(run, 2);
+    expect(run.washing?.elapsed).toBe(0);
+    const hold: PlayerInput = { playerId: player.id, moveX: 0, moveY: 0,
+      pickUp: false, pickUpHeld: true, interact: false, drop: false, load: false, unload: false, confirm: false };
+    tick(run, 1.8, [hold]);
+    expect(getItem(run, usedGlass)).toMatchObject({ dirty: true });
+    tick(run, 0.2, [hold]);
+    expect(getItem(run, usedGlass)).not.toHaveProperty("dirty");
+    expect(run.washing).toBeUndefined();
+
+    action(run, 3, 4, "up", "pickUp");
+    expect(player.heldItemId).toBe(usedGlass);
+    action(run, 1, 4, "up", "pickUp");
+    expect(player.heldItemId).toBeNull();
+    expect(getItem(run, usedGlass)?.location).toEqual({ type: "object", objectId: "tea-counter-1" });
+  });
+
   it("puts a plate in the sink with Use, then washes it only while Pick / Place is held", () => {
     const run = newDemo(98, false, false);
     const player = run.players[0]!;

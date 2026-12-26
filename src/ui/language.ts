@@ -203,7 +203,7 @@ const bangla: Readonly<Record<string, string>> = {
   "Tip jar": "বকশিশের বয়াম",
   "Earn an extra ৳8 for every dish served.": "প্রতিটি অর্ডার পরিবেশনে বাড়তি ৮ টাকা পাবেন।",
   "Rinse rack": "বাসন ধোয়ার তাক",
-  "Customers leave clean dishware when they finish.": "অতিথিরা খাওয়া শেষে পরিষ্কার বাসন রেখে যাবেন।",
+  "Washing at the sink takes 2 seconds instead of 3.": "সিঙ্কে বাসন ধুতে ৩ সেকেন্ডের বদলে ২ সেকেন্ড লাগবে।",
   "Iftar Rush": "ইফতারের ভিড়",
   "One extra customer joins every service.": "প্রতিদিন একজন বাড়তি অতিথি আসবেন।",
   "Gas Shortage": "গ্যাসের সংকট",

@@ -41,7 +41,11 @@ describe("language settings", () => {
 describe("run checkpoints", () => {
   it("round-trips preparation and leaves live or practice changes out of the checkpoint", () => {
     const initial = newDemo(15, true, false);
+    initial.players[0]!.velocity = { x: 2, y: -1 };
     saveCheckpoint(initial);
+    expect(initial.players[0]!.velocity).toEqual({ x: 2, y: -1 });
+    expect(loadCheckpoint()?.players[0]?.velocity).toBeUndefined();
+    delete initial.players[0]!.velocity;
     const practice = beginPractice(initial, CONFIG)!;
     practice.money = 999;
     saveCheckpoint(practice);

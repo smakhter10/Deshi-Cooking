@@ -61,7 +61,8 @@ export function loadCheckpoint(): RunState | null {
 
 export function saveCheckpoint(run: RunState): void {
   if (!run.practice && (run.phase === "preparation" || run.phase === "shop")) {
-    persist(CHECKPOINT, { version: 2, run });
+    const players = run.players.map(({ velocity: _velocity, ...player }) => player);
+    persist(CHECKPOINT, { version: 2, run: { ...run, players } });
   }
 }
 

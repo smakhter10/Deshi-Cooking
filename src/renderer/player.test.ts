@@ -1,8 +1,45 @@
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { createIsoCamera } from "./camera";
-import { CharacterSprite } from "./player";
+import { CharacterSprite, PlayerRenderer } from "./player";
+import { createGrid } from "../core/grid";
+import { createPlayer } from "../core/player";
 import { spriteAlphaCutoff } from "./characterArt";
+
+describe("cook locomotion", () => {
+  it.each([false, true])("animates actual travel in all directions and stops when blocked (carrying mug: %s)", carrying => {
+    const texture = new THREE.Texture();
+    const get = vi.fn((_actor: string, _frame: string) => texture);
+    const grid = createGrid(12, 12);
+    const dt = 1 / 60;
+    for (const [octant, view] of ["front", "straight-front", "front", "profile", "rear", "straight-rear", "rear", "profile"].entries()) {
+      const cook = new PlayerRenderer(grid, 0, false, {
+        get, bounds: () => undefined, alphaCutoff: spriteAlphaCutoff,
+        clothingMask: () => undefined, dispose: () => texture.dispose(),
+      }, createIsoCamera(1));
+      const player = createPlayer("p1", { x: 6, y: 6 });
+      const heading = octant * Math.PI / 4;
+      player.heading = heading;
+      if (carrying) player.heldItemId = "cup-1";
+      cook.sync(player, player.position, 1, 0, false);
+      get.mockClear();
+
+      for (let step = 0; step < 35; step++) {
+        const previous = { ...player.position };
+        player.position.x += Math.sin(heading) * 0.05;
+        player.position.y += Math.cos(heading) * 0.05;
+        cook.sync(player, previous, 1, dt, false);
+      }
+      const frames = get.mock.calls.map(call => call[1]);
+      expect(frames).toContain(view + (carrying ? "-carry-step" : "-stride-a"));
+      expect(frames).toContain(view + (carrying ? "-carry-step-return" : "-stride-b"));
+      cook.sync(player, player.position, 1, dt, false);
+      expect(get).toHaveBeenLastCalledWith("ratan", view + (carrying ? "-carry" : "-idle"));
+      cook.dispose();
+    }
+    texture.dispose();
+  });
+});
 
 describe("character sprite depth", () => {
   it("puts the head in front of the feet in camera depth without changing the silhouette", () => {

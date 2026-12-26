@@ -14,13 +14,14 @@ import { createSupplyView } from "./renderer/supplyView";
 import { fitIsoCamera } from "./renderer/camera";
 import { createItemView } from "./renderer/itemView";
 import { disposeSharedMaterials } from "./renderer/meshKit";
-import { PlayerRenderer } from "./renderer/player";
+import { loadCookModel } from "./renderer/cook";
+import { cssPalette } from "./renderer/clothingPalette";
 import { createStage } from "./renderer/scene";
 import { Group } from "three";
 import { createServiceView } from "./renderer/serviceView";
 import { createServiceParticles } from "./renderer/serviceParticles";
 import { loadStallAssets } from "./renderer/stallAssets";
-import { loadCharacterArt } from "./renderer/characterArt";
+import { loadGuestModels } from "./renderer/guestModels";
 import { buildWorld } from "./renderer/world";
 import { createScenery } from "./renderer/scenery";
 import { createDemoUi, type Screen, type Settings } from "./ui/demoUi";
@@ -31,7 +32,7 @@ import { cookingLabel, playerHud } from "./ui/gameHud";
 import { createPracticeGuide } from "./ui/practiceGuide";
 import { clearCheckpoint, loadCheckpoint, loadRecords, loadSettings, saveCheckpoint, writeStorage } from "./ui/storage";
 
-const FIXED_DT = 1 / 30;
+const FIXED_DT = 1 / 60;
 
 function element<T extends HTMLElement>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -46,7 +47,9 @@ async function bootstrap(): Promise<() => void> {
   const t = createTranslator(() => settings.language);
   const runConfig = { ...CONFIG, message: t };
   const records = loadRecords();
-  const [stallAssets, characterArt] = await Promise.all([loadStallAssets(), loadCharacterArt()]);
+  const [stallAssets, guestModels, ratanModel, miliModel] = await Promise.all([
+    loadStallAssets(), loadGuestModels(), loadCookModel("ratan"), loadCookModel("mili"),
+  ]);
   const stage = createStage(canvas);
   const labels = createBoardIndicators(element("#labels"), canvas, stage.camera, () => settings.language);
   const effects = createEffects();
@@ -78,14 +81,16 @@ async function bootstrap(): Promise<() => void> {
   function createViews() {
     const world = buildWorld(state.grid, stallAssets);
     const scenery = createScenery(state.grid);
-    const playerViews = state.players.map((_player, index) => new PlayerRenderer(state.grid, index, settings.uniform === "indigo", characterArt, stage.camera));
+    const apronColor = settings.uniform === "indigo" ? cssPalette("--staff-apron-indigo") : undefined;
+    const playerViews = state.players.map((_player, index) =>
+      (index === 0 ? ratanModel : miliModel).create(state.grid, apronColor));
     const anchors = new Map(state.players.flatMap((player, index) => {
       const view = playerViews[index];
       return view ? [[player.id, view.heldAnchor] as const] : [];
     }));
     const items = createItemView(state.grid, SURFACES, anchors);
     const appliances = createApplianceView(SURFACES);
-    const customers = createServiceView(characterArt, stage.camera);
+    const customers = createServiceView(guestModels);
     const serviceParticles = createServiceParticles();
     const arrangement = createArrangeView(state.grid, stallAssets);
     const supplies = createSupplyView(state, () => { sceneDirty = true; });
@@ -142,6 +147,7 @@ async function bootstrap(): Promise<() => void> {
     screen = next;
     input.active = screen === "game";
     input.clear();
+    for (const player of state.players) delete player.velocity;
     accumulator = 0;
     prevPositions = state.players.map(player => ({ ...player.position }));
     app.dataset.title = String(titleContext);
@@ -405,7 +411,7 @@ async function bootstrap(): Promise<() => void> {
     }
     const ratio = Math.min(1, accumulator / FIXED_DT);
     for (const [index, player] of state.players.entries()) {
-      views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, settings.motion ? 0.15 : dt, settings.motion);
+      views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, screen === "game" ? dt : 0, settings.motion);
     }
     const guestGlasses = views.customers.sync(state, screen === "game" ? (settings.motion ? 0.15 : animationDt) : 0, settings.motion);
     for (const prop of views.world.group.children) {
@@ -455,7 +461,9 @@ async function bootstrap(): Promise<() => void> {
     disposeViews();
     stage.dispose();
     stallAssets.dispose();
-    characterArt.dispose();
+    guestModels.dispose();
+    ratanModel.dispose();
+    miliModel.dispose();
     disposeSharedMaterials();
   };
 }

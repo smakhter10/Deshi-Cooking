@@ -22,7 +22,7 @@ export const BLUEPRINTS = [
   { id: "timer", name: "Stove timer", price: 40, category: "Kitchen", description: "Adds 6 seconds to the window for rescuing hot food." },
   { id: "stools", name: "Woven cushions", price: 35, category: "Dining", description: "Customers wait 25 extra seconds." },
   { id: "tip_jar", name: "Tip jar", price: 45, category: "Dining", description: "Earn an extra ৳8 for every dish served." },
-  { id: "wash", name: "Rinse rack", price: 55, category: "Washing", description: "Customers leave clean dishware when they finish." },
+  { id: "wash", name: "Rinse rack", price: 55, category: "Washing", description: "Washing at the sink takes 2 seconds instead of 3." },
 ] as const;
 export type BlueprintId = typeof BLUEPRINTS[number]["id"];
 
@@ -49,6 +49,10 @@ export interface RunEvent {
 }
 
 export const WASH_SECONDS = 3;
+
+export function washDuration(state: Pick<RunState, "upgrades">): number {
+  return state.upgrades.includes("wash") ? 2 : WASH_SECONDS;
+}
 
 export interface RunState extends GameState {
   washing?: { sinkId: string; dishwareId: string; elapsed: number; active?: boolean };
@@ -226,7 +230,10 @@ export function nextDay(state: RunState, config: RunConfig): boolean {
   // Stock follows the same station IDs, even in a player-arranged stall.
   state.items = config.startingItems();
   state.appliances = state.appliances.map(appliance => createIdleAppliance(appliance.id, appliance.objectId));
-  for (const player of state.players) player.heldItemId = null;
+  for (const player of state.players) {
+    player.heldItemId = null;
+    delete player.velocity;
+  }
   for (const row of state.grid.tiles) for (const tile of row) tile.itemIds.length = 0;
   delete state.washing;
   delete state.shiftStart;
@@ -502,7 +509,7 @@ function stepWashing(state: RunState, dt: number, config: RunConfig, notices: Ru
     return;
   }
   wash.elapsed += dt;
-  if (wash.elapsed + 1e-9 < WASH_SECONDS) return;
+  if (wash.elapsed + 1e-9 < washDuration(state)) return;
   rinseVessel(state, dishware);
   delete dishware.inUse;
   delete state.washing;
@@ -515,7 +522,7 @@ function releaseDishware(state: RunState, customer: Customer, consumed: boolean)
   if (vessel?.kind !== "container") return;
   if (consumed) emptyVessel(state, vessel);
   delete vessel.inUse;
-  if (!consumed || !state.upgrades.includes("wash")) vessel.dirty = true;
+  vessel.dirty = true;
 }
 
 function finishCustomer(state: RunState, customer: Customer, config: RunConfig, notices: RunEvent[]): void {
@@ -678,7 +685,10 @@ export function updateRun(
     if (state.players.some(other => other !== player && other.isActive
       && Math.hypot(player.position.x - other.position.x, player.position.y - other.position.y) < 0.47
       && Math.hypot(player.position.x - other.position.x, player.position.y - other.position.y)
-        < Math.hypot(previous.x - other.position.x, previous.y - other.position.y))) player.position = previous;
+        < Math.hypot(previous.x - other.position.x, previous.y - other.position.y))) {
+      player.position = previous;
+      delete player.velocity;
+    }
     if (rearranging) continue;
     if (input.pickUp) handlePickup(state, player, config, events, notices);
     if (input.interact && !serviceInteraction(state, player, config, events, notices)) {

@@ -149,8 +149,10 @@ export interface PlayerState {
   id: string;
   position: Position;
   facing: Direction;
-  /** Optional continuous visual heading in radians, measured from grid down. */
+  /** Requested heading in radians, measured from grid down. */
   heading?: number;
+  /** Transient movement velocity in tiles per second. */
+  velocity?: Position;
   heldItemId: string | null;
   isActive: boolean;
 }
