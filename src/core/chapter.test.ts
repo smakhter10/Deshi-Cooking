@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { CONFIG, newDemo } from "../data/demo";
-import { ARRIVAL_GAP, CUSTOMER_PROGRESSION, POWER_UPS, serviceLimit } from "./chapter";
+import { ARRIVAL_GAP, CUSTOMER_PROGRESSION, FIRST_ARRIVAL_GAP, POWER_UPS, serviceLimit } from "./chapter";
 import { createDishItem, getContainerContents } from "./items";
 import { activeCookingCatalog, buyUpgrade, choosePowerUp, nextDay, startService, updateRun, type RunState } from "./run";
 import { entranceOf, findSeats } from "./service";
@@ -37,8 +37,9 @@ it("schedules the documented group mix and arrival gaps on every day", () => {
       const arrival = party[0]!.at;
       expect(party.every(order => order.at === arrival)).toBe(true);
       const gap = arrival - (parties[index-1]?.[0]?.at ?? 0);
-      expect(gap).toBeGreaterThanOrEqual(ARRIVAL_GAP[0]);
-      expect(gap).toBeLessThanOrEqual(ARRIVAL_GAP[1]);
+      const [min,max] = index === 0 ? FIRST_ARRIVAL_GAP : ARRIVAL_GAP;
+      expect(gap).toBeGreaterThanOrEqual(min);
+      expect(gap).toBeLessThanOrEqual(max);
     }
   }
 });
@@ -60,7 +61,7 @@ it("varies first arrivals and each guest's order across seeds, even with an earl
     const pair = dayOne.schedule.filter(order => order.at === dayOne.schedule[4]!.at);
     matchingPair ||= pair.length === 2 && pair[0]!.dish === pair[1]!.dish;
   }
-  expect(arrivals.size).toBeGreaterThan(10);
+  expect(arrivals).toEqual(new Set([5,6,7,8]));
   expect(dayOneOpening).toEqual(new Set(["lal_cha","dudh_cha"]));
   expect(daySixOpening).toEqual(new Set(["lal_cha","dudh_cha","butter_bun","singara"]));
   expect(matchingPair).toBe(true);
@@ -70,6 +71,22 @@ it("varies first arrivals and each guest's order across seeds, even with an earl
   tick(run, run.schedule[1]!.at + 1);
   expect(run.customers).toHaveLength(2);
   expect(["walking", "ordering"]).toContain(run.customers[0]?.status);
+});
+
+it.each([
+  [1, false, 90],
+  [3, true, 67.5],
+  [4, false, 120],
+])("uses the day %i patience limit for both phases and applies card bonuses afterward", (day, coOp, patience) => {
+  const run = newDemo(11, coOp, false);
+  run.day = day;
+  run.cards.push("patient_queue", "regulars");
+  startService(run, CONFIG);
+  run.schedule = [{ at: 0, dish: "lal_cha", partyId: 1 }];
+  tick(run, .05);
+  expect(run.customers[0]?.maxPatience).toBe(patience + 15);
+  tick(run, 8);
+  expect(run.customers[0]).toMatchObject({ status: "ordering", maxPatience: patience + 12 });
 });
 
 it("opens the bun stand and serves a Butter Bun by hand, then cooks and plates Singara on day six", () => {

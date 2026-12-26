@@ -7,6 +7,7 @@ import type { GridObject, GridState } from "./types";
 
 export const FINAL_DAY = 10;
 export const LOSS_LIMIT = 3;
+export const FIRST_ARRIVAL_GAP = [5,8] as const;
 export const ARRIVAL_GAP = [3,25] as const;
 export const CUSTOMER_PROGRESSION = [
   [1,1,1,2],

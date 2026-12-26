@@ -91,7 +91,6 @@ const bangla: Readonly<Record<string, string>> = {
   "Open service when ready.": "প্রস্তুত হলে দোকান খুলুন।",
   "Waiting for customers.": "অতিথির অপেক্ষায়।",
   "Arrivals {arrived} / {total}": "অতিথি এসেছেন {arrived} / {total}",
-  "Next in {time}": "পরের অতিথি {time} পরে",
   "Arrange stall": "দোকান সাজান",
   "Done arranging": "সাজানো শেষ",
   "Practice for two": "দুই অতিথি নিয়ে অনুশীলন",
@@ -368,6 +367,9 @@ const bangla: Readonly<Record<string, string>> = {
   "Face the loaded korai and press Use to fry.": "ভাজার জন্য কড়াইয়ের দিকে মুখ করে ‘ব্যবহার করুন’ বোতাম চাপুন।",
   "Step away from the original furniture spots to cancel.": "বাতিল করতে আসবাবের আগের জায়গা থেকে সরে দাঁড়ান।",
   "Furniture swapped · place the one you picked up.": "আসবাব বদলানো হয়েছে · হাতে থাকা আসবাবটি রাখুন।",
+  "Equipment": "সরঞ্জাম",
+  "Installed": "লাগানো হয়েছে",
+  "Buy {item} for ৳{price}": "৳{price} দিয়ে {item} কিনুন",
 };
 
 const banglaNumbers = new Intl.NumberFormat("bn-BD", { useGrouping: false });

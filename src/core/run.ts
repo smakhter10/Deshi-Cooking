@@ -1,6 +1,6 @@
 import { createIdleAppliance, releaseFinishedVessel, findStartableProcess, stepApplianceInteract, stepCooking, type CookingCatalog } from "./cooking";
 import {
-  addFurniture, ARRIVAL_GAP, canNavigate, CUSTOMER_PROGRESSION, expandStall, FINAL_DAY, isFurniture, LOSS_LIMIT, relocateReservedStations,
+  addFurniture, ARRIVAL_GAP, canNavigate, CUSTOMER_PROGRESSION, expandStall, FINAL_DAY, FIRST_ARRIVAL_GAP, isFurniture, LOSS_LIMIT, relocateReservedStations,
   POWER_UPS, serviceLimit, shopOffers, speedBonusPercent, type PowerUpId, type UpgradeId,
 } from "./chapter";
 import { getObject, getObjectAt, tileAtPosition } from "./grid";
@@ -121,9 +121,9 @@ export function startService(state: RunState, config: RunConfig): boolean {
       [pickParty[swap], pickParty[firstFour + 1]] = [pickParty[firstFour + 1]!, pickParty[swap]!];
     }
   }
-  const [minGap,maxGap] = ARRIVAL_GAP;
   let at = 0;
   state.schedule = pickParty.flatMap((size, group) => {
+    const [minGap,maxGap] = group === 0 ? FIRST_ARRIVAL_GAP : ARRIVAL_GAP;
     at += minGap + Math.floor(random(state) * (maxGap - minGap + 1));
     return Array.from({ length: size }, () => ({
       at, dish: menu[Math.floor(random(state) * menu.length)]!.resultDish, partyId: group + 1,
@@ -674,7 +674,9 @@ function stepService(state: RunState, dt: number, config: RunConfig, notices: Ru
   const entrance = entranceOf(state.grid);
   const previous = state.elapsed;
   if (state.serviceResolvedAt === undefined) state.elapsed += dt;
-  const patience = [120,90,82,78][Math.min(4, Math.max(1,state.players.filter(player => player.isActive).length)) - 1]!;
+  const playerCount = Math.min(4, Math.max(1, state.players.filter(player => player.isActive).length));
+  const basePatience = [120,90,82,78][playerCount - 1]!;
+  const patience = state.day <= 3 ? basePatience * .75 : basePatience;
   const queuePatience = patience + (state.cards.includes("patient_queue") ? 15 : 0);
   const seatPatience = patience + (state.cards.includes("regulars") ? 12 : 0);
   const arrived = state.arrived;

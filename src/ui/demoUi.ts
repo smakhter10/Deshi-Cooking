@@ -1,4 +1,4 @@
-import { POWER_UPS, serviceLimit, shopOffers, type UpgradeId } from "../core/chapter";
+import { POWER_UPS, UPGRADES, serviceLimit, shopOffers, type PowerUpId, type UpgradeId } from "../core/chapter";
 import { canCallCustomer, type RunState } from "../core/run";
 import { isCustomerSeated } from "../core/service";
 import { foodArt, portraitArt } from "../data/art";
@@ -49,6 +49,30 @@ export interface UiActions {
   fullscreen(): void;
   control(code: string, down: boolean): void;
 }
+
+const SHOP_GROUPS = [
+  { title: "Equipment", ids: ["cups", "plates", "sink", "chula"] },
+  { title: "Furniture", ids: ["stool", "table", "expansion"] },
+] as const satisfies readonly { title: string; ids: readonly UpgradeId[] }[];
+
+const CARD_ART = import.meta.env.BASE_URL + "assets/market/";
+const POWER_ART: Record<PowerUpId, string> = {
+  extra_glass: CARD_ART + "cups.webp",
+  quick_rinse: CARD_ART + "sink.webp",
+  first_wash: CARD_ART + "sink.webp",
+  hot_kettle: CARD_ART + "chula.webp",
+  second_pour: foodArt("dudh_cha"),
+  patient_queue: CARD_ART + "stool.webp",
+  regulars: CARD_ART + "table.webp",
+  keep_posted: CARD_ART + "table.webp",
+  full_table: CARD_ART + "coin.webp",
+  tea_regular: foodArt("lal_cha"),
+  bun_basket: foodArt("butter_bun"),
+  fry_cook: foodArt("singara"),
+  extra_plate: CARD_ART + "plates.webp",
+  furniture_discount: CARD_ART + "stool.webp",
+  rush_bonus: CARD_ART + "coin.webp",
+};
 
 const CONTROL_KEYS = [
   ["KeyW", "↑", "Move up"], ["KeyA", "←", "Move left"], ["KeyS", "↓", "Move down"], ["KeyD", "→", "Move right"],
@@ -244,6 +268,34 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     ).join("") + '</dl>';
   }
 
+  function cashBadge(amount: number): string {
+    return `<span class="cash-badge" role="img" aria-label="${t("Cash")} ৳${number(amount)}">
+      <span class="cash-coin" aria-hidden="true"><img src="${CARD_ART}coin.webp" alt=""><span>৳</span></span>
+      <b aria-hidden="true">${number(amount)}</b></span>`;
+  }
+
+  function powerCard(id: PowerUpId, modifier = ""): string {
+    const card = POWER_UPS[id];
+    return `<article class="power-card ${modifier}">
+      <img src="${POWER_ART[id]}" alt=""><div><h3>${t(card.name)}</h3><p>${t(card.description)}</p></div>
+    </article>`;
+  }
+
+  function serviceMeter(state: RunState): string {
+    const limit = serviceLimit(state.day);
+    const remaining = Math.min(limit, Math.max(0, Math.ceil(limit - state.elapsed)));
+    const fraction = remaining / limit;
+    const phase = fraction <= .25 ? "low" : fraction <= .60 ? "mid" : "high";
+    const segments = Array.from({ length: 5 }, (_, index) =>
+      `<i style="--fill:${Math.round(100 * Math.min(1, Math.max(0, fraction * 5 - index)))}%"></i>`).join("");
+    return `<div class="service-meter" data-level="${phase}" role="meter" aria-label="${t("Time left")}"
+      aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${remaining}"
+      aria-valuetext="${t("{seconds}s", { seconds: remaining })}">
+      <span class="service-watch" aria-hidden="true"></span>
+      <span class="service-segments" aria-hidden="true">${segments}</span>
+    </div>`;
+  }
+
   function renderModal(state: RunState): void {
     modalState = state;
     const hadFocus = dialog.contains(document.activeElement);
@@ -327,23 +379,37 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         <div class="dialog-actions">${online.hosting ? `<button class="primary" data-launch${online.ready ? "" : " disabled"}>${t("Start run")}</button>` : ""}
           <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
     } else if (screen === "upgrades") {
-      const rows = shopOffers(state).map(({id,name,effect,price}) =>
-        `<article class="shop-card"><h3>${t(name)}</h3><p>${t(effect)}</p>
-          <button class="secondary" data-buy="${id}"${state.money < price ? " disabled" : ""}>৳${number(price)}</button></article>`).join("");
-      content(dialog, `<div class="shop-heading"><h2 id="dialog-title">${t("Stall upgrades")}</h2>
-        <div class="shop-budget"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></div></div>
-        <div class="shop-grid">${rows || `<p>${t("All available upgrades are installed.")}</p>`}</div>
-        ${state.cards.length ? `<p><b>${t("Active power-ups")}</b> · ${state.cards.map(id => t(POWER_UPS[id].name)).join(", ")}</p>` : ""}
+      const offers = new Map(shopOffers(state).map(offer => [offer.id, offer]));
+      const groups = SHOP_GROUPS.map(({ title, ids }) => {
+        const cards = ids.map(id => {
+          const upgrade = UPGRADES[id];
+          const offer = offers.get(id);
+          const locked = state.day < upgrade.day;
+          const price = offer?.price ?? upgrade.prices[0];
+          const status = locked ? t("Day {day}", { day: upgrade.day }) : t("Installed");
+          return `<article class="shop-card" data-locked="${locked}">
+            <h4>${t(upgrade.name)}</h4>
+            <img src="${CARD_ART + id}.webp" alt="">
+            <p>${t(offer?.effect ?? upgrade.effects[locked ? 0 : upgrade.effects.length - 1]!)}</p>
+            ${offer ? `<button class="shop-price" type="button" data-buy="${id}" aria-label="${t("Buy {item} for ৳{price}", { item: t(upgrade.name), price })}"${state.money < price ? " disabled" : ""}>৳${number(price)}</button>`
+              : `<span class="shop-card-status">${status}</span>`}
+          </article>`;
+        }).join("");
+        return `<section class="shop-category"><h3>${t(title)}</h3><div class="shop-grid">${cards}</div></section>`;
+      }).join("");
+      content(dialog, `<div class="shop-heading"><h2 id="dialog-title">${t("Stall upgrades")}</h2>${cashBadge(state.money)}</div>
+        ${groups}
+        ${state.cards.length ? `<section class="shop-category"><h3>${t("Active power-ups")}</h3>
+          <div class="active-powers">${state.cards.map(id => powerCard(id, "power-card-compact")).join("")}</div></section>` : ""}
         ${shopMessage ? `<p role="status">${t(shopMessage)}</p>` : ""}
         <div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button></div>`);
     } else if (screen === "shop") {
       const visitor = actions.online.launched && !actions.online.hosting;
       const draft = Array.from({ length: state.draftSize }, (_, slot) =>
         `<button class="modifier" data-modifier="${slot}"${visitor ? " disabled" : ""}>
-          <span aria-hidden="true">?</span><b>${t("Card {number}", { number: slot + 1 })}</b></button>`).join("");
+          <img src="${CARD_ART}seal.webp" alt=""><b>${t("Card {number}", { number: slot + 1 })}</b></button>`).join("");
       const shift = state.shiftStart;
       const lastCard = state.cards.at(-1);
-      const chosen = lastCard ? POWER_UPS[lastCard] : undefined;
       content(dialog, `<section class="shift-ledger" aria-labelledby="dialog-title">
         <div class="shift-page">
           <p class="ledger-day">${t("Day {day} complete", { day: state.day })}</p>
@@ -359,7 +425,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         </div><div class="shift-art" aria-hidden="true"></div>
       </section>
         ${draft ? `<h3>${t("Choose a face-down card")}</h3><div class="modifier-grid">${draft}</div>`
-          : chosen ? `<p>${t("Power-up added")} · ${t(chosen.name)}</p><p>${t(chosen.description)}</p>` : ""}
+          : lastCard ? `<section class="power-reveal"><h3>${t("Power-up added")}</h3>${powerCard(lastCard)}</section>` : ""}
         ${visitor ? `<p>${t("Waiting for the host.")}</p>` : ""}
         <div class="dialog-actions"><button class="primary" data-next${draft || visitor ? " disabled" : ""}>
           ${t("Prepare day {day}", { day: state.day + 1 })} <span aria-hidden="true">→</span></button>
@@ -370,15 +436,12 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
 
   function updateHud(state: RunState, players: PlayerHud[], cook: string, arranging: boolean): void {
     const phaseLabel = arranging ? "Arranging" : state.practice ? "Practice" : { preparation: "Prep", service: "Service", shop: "Shop", game_over: "Closed", chapter_complete: "Closed" }[state.phase];
-    const remaining = Math.max(0, Math.ceil(serviceLimit(state.day) - state.elapsed));
-    const timer = number(Math.floor(remaining / 60)) + ":" + number(remaining % 60).padStart(2, number(0));
     content(stats, `<div class="run-day"><b>${t("Day {day}", { day: state.day })}</b><span class="phase-chip">${t(phaseLabel)}</span></div>
-      <span class="stat"><small>${t("Cash")}</small><b>৳${number(state.money)}</b></span>
+      <div class="stat stat-cash">${cashBadge(state.money)}</div>
       <span class="stat" data-urgent="${state.misses >= 2}"><small>${t("Groups lost")}</small><b>${number(state.misses)}/${number(3)}</b></span>
-      ${state.phase === "service" && !state.practice ? `<span class="stat" data-urgent="${remaining <= 30}"><small>${t("Time left")}</small><b>${timer}</b></span>` : ""}`);
+      ${state.phase === "service" && !state.practice ? serviceMeter(state) : ""}`);
     const seated = state.customers.filter(isCustomerSeated);
     const queue = state.customers.filter(customer => customer.status === "waiting" || customer.status === "walking").length;
-    const next = state.schedule[state.arrived];
     orderPanel.hidden = state.phase === "preparation" && state.day < 8 && seated.length === 0 && queue === 0;
     const tickets = seated.map(customer => {
       const seconds = Math.ceil(Math.max(0, customer.patience));
@@ -398,8 +461,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     content(orders, tickets + (queue ? `<p class="minor">${t("{count} arriving / waiting", { count: queue })}</p>` : "")
       + (!seated.length && !queue ? `<p class="minor">${t(state.phase === "preparation" ? state.day >= 8 ? "Prepare a table with four seats before opening." : "Open service when ready." : "Waiting for customers.")}</p>` : "")
       + (state.phase === "service" && !state.practice
-        ? `<p class="minor">${t("Arrivals {arrived} / {total}", { arrived: new Set(state.schedule.slice(0, state.arrived).map(order => order.partyId)).size, total: new Set(state.schedule.map(order => order.partyId)).size })}
-          ${next ? " · " + t("Next in {time}", { time: t("{seconds}s", { seconds: Math.max(0, Math.ceil(next.at - state.elapsed)) }) }) : ""}</p>` : ""));
+        ? `<p class="minor">${t("Arrivals {arrived} / {total}", { arrived: new Set(state.schedule.slice(0, state.arrived).map(order => order.partyId)).size, total: new Set(state.schedule.map(order => order.partyId)).size })}</p>` : ""));
     content(recipes, CONFIG.recipes.map(recipe => {
       const day = recipe.unlockDay ?? 1;
       const unlocked = day <= state.day;

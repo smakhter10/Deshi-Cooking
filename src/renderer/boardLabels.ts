@@ -52,20 +52,22 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
     if (active) {
       for (const customer of state.customers) {
         if (customer.status !== "ordering") continue;
-        const label = badge("guest-" + customer.id, "order-bubble", customer.position, 1.24);
-        const src = foodArt(customer.dish);
-        const signature = locale + src;
+        const label = badge("guest-" + customer.id, "order-bubble", customer.position, 1.29);
+        const signature = locale + customer.dish;
         if (label.dataset.sprite !== signature) {
           label.dataset.sprite = signature;
           const icon = document.createElement("img");
-          icon.src = src;
+          icon.src = foodArt(customer.dish);
           icon.alt = t(ITEMS.dishes[customer.dish].label);
-          label.replaceChildren(icon, document.createElement("i"));
+          const patienceBar = document.createElement("i");
+          patienceBar.className = "bubble-patience";
+          patienceBar.setAttribute("aria-hidden", "true");
+          label.replaceChildren(icon, patienceBar);
         }
-        const fraction = Math.max(0, customer.patience / customer.maxPatience);
+        const fraction = Math.max(0, Math.min(1, customer.patience / customer.maxPatience));
         label.style.setProperty("--remaining", Math.round(fraction * 100) + "%");
-        label.classList.toggle("practice", state.practice === true);
-        label.classList.toggle("urgent", fraction < 0.22);
+        label.classList.toggle("timed", !state.practice);
+        label.classList.toggle("urgent", !state.practice && fraction < 0.22);
       }
 
       for (const appliance of state.appliances) {

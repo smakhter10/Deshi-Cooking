@@ -24,21 +24,21 @@ Online rooms use the default PeerJS signaling service unless a deployment suppli
 ## Customers and patience
 
 - Groups arrive on their own schedule. A new group can join the queue while two or more groups are already queued or seated. A group can sit when a clean table has enough available seats for everyone.
-- Queuing and waiting for food each have a patience timer. Use the initial GDD values below for both phases. Eating takes three seconds at every player count. Chapter 1 has no night service.
+- Queuing and waiting for food each have a patience timer. The base limits below apply to both phases. Days 1–3 use 25% less time, and power-up bonuses are added afterward. Eating takes three seconds at every player count. Chapter 1 has no night service.
 - A group starts eating only when every member has received their own order. The group eats together and leaves together, leaving any used cups or plates on the table.
 - If anyone in the group runs out of patience, the entire group leaves and records **one group loss**, including when some members have already been served.
 - The **third group loss ends the run**. Losses carry over through Days 1–5. Clearing Day 5 resets the counter before Day 6. Losses then carry over through Days 6–10 under the same three-loss threshold.
 
-| Active players | Queue patience | Food patience | Eating time |
+| Active players | Days 1–3 patience | Days 4–10 patience | Eating time |
 |---:|---:|---:|---:|
-| 1 | 120 sec | 120 sec | 3 sec |
-| 2 | 90 sec | 90 sec | 3 sec |
-| 3 | 82 sec | 82 sec | 3 sec |
-| 4 | 78 sec | 78 sec | 3 sec |
+| 1 | 90 sec | 120 sec | 3 sec |
+| 2 | 67.5 sec | 90 sec | 3 sec |
+| 3 | 61.5 sec | 82 sec | 3 sec |
+| 4 | 58.5 sec | 78 sec | 3 sec |
 
 ## Chapter 1 customer progression
 
-The first group arrives at a randomly selected time from 3 to 25 seconds after opening. Each later group arrives 3 to 25 seconds after the previous group, even while earlier groups are waiting or seated. Each guest independently orders a random item from the current day's menu. Multiple guests can order the same dish.
+The first group arrives at a randomly selected time from 5 to 8 seconds after opening. Each later group arrives 3 to 25 seconds after the previous group, even while earlier groups are waiting or seated. Each guest independently orders a random item from the current day's menu. Multiple guests can order the same dish.
 
 Shuffle each day's group mix, with the first two Day 1 groups kept solo and at least one smaller group between Day 10's groups of four.
 
