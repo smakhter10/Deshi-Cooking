@@ -8,7 +8,7 @@ export interface SeatMember {
   id: string;
   apron: Apron;
 }
-type ScreenState = "game" | "shop" | "results" | "pause" | "upgrades";
+type ScreenState = "intro" | "game" | "shop" | "results" | "pause" | "upgrades";
 export interface OnlineFrame {
   state: RunState;
   revision: number;

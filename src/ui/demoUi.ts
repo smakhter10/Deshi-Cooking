@@ -29,10 +29,12 @@ export interface PlayerHud {
   slot?: number;
 }
 
-export type Screen = "title" | "game" | "pause" | "settings" | "guide" | "shop" | "upgrades" | "results" | "lobby";
+export type Screen = "title" | "intro" | "game" | "pause" | "settings" | "guide" | "shop" | "upgrades" | "results" | "lobby";
 
 export interface UiActions {
   start(coOp: boolean): void;
+  enterChapter(): void;
+  retry(): void;
   online: OnlineRoom;
   launchLobby(): void;
   copyInvite(): void;
@@ -54,6 +56,7 @@ const SHOP_GROUPS = [
 ] as const satisfies readonly { title: string; ids: readonly UpgradeId[] }[];
 
 const CARD_ART = import.meta.env.BASE_URL + "assets/market/";
+export const CHAPTER_INTRO_IMAGE = "tong-er-mama-intro.webp";
 const POWER_ART: Record<PowerUpId, string> = {
   extra_glass: CARD_ART + "cups.webp",
   quick_rinse: CARD_ART + "sink.webp",
@@ -112,7 +115,12 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     '<button class="text-button" data-screen="settings" data-copy="Settings"></button>',
     '<button class="text-button" data-screen="guide" data-copy="How to play"></button></nav>',
     '<p class="title-record" data-record hidden></p></div></section>',
-    '<section class="play-view" hidden>',
+    '<section class="chapter-intro" aria-labelledby="chapter-title" hidden>',
+    '<img class="intro-art" src="' + import.meta.env.BASE_URL + 'assets/branding/' + CHAPTER_INTRO_IMAGE + '" alt="" width="1672" height="941">',
+    '<header class="intro-heading"><p class="intro-chapter"></p><h1 id="chapter-title" tabindex="-1"></h1><p class="intro-tagline"></p></header>',
+    '<div class="intro-footer"><button class="intro-continue" data-enter-chapter type="button"><span data-copy="Continue"></span><kbd aria-hidden="true">Enter</kbd></button>',
+    '<p class="intro-waiting" data-copy="Waiting for the host." hidden></p></div></section>',
+    '<section class="play-view" tabindex="-1" hidden>',
     '<header class="run-head"><div class="run-stats" data-stats></div><button class="quiet" data-screen="pause"><span data-copy="Pause"></span> <kbd>Esc</kbd></button></header>',
     '<aside class="orders" aria-labelledby="order-heading" hidden><h2 id="order-heading" data-copy="Orders"></h2><div class="panel-body" data-orders></div></aside>',
     '<details class="recipe-panel" open><summary data-copy="Recipes"></summary><div class="panel-body" data-recipes></div></details>',
@@ -125,6 +133,12 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   ].join("");
 
   const title = get(root, ".title-view");
+  const intro = get(root, ".chapter-intro");
+  const introTitle = get(intro, "#chapter-title");
+  const introChapter = get(intro, ".intro-chapter");
+  const introTagline = get(intro, ".intro-tagline");
+  const introContinue = get(intro, "[data-enter-chapter]");
+  const introWaiting = get(intro, ".intro-waiting");
   const play = get(root, ".play-view");
   const scrim = get(root, ".scrim");
   const dialog = get(root, ".dialog");
@@ -150,6 +164,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (!button || button.disabled) return;
     const data = button.dataset;
     if (data.start) actions.start(data.start === "coop");
+    if (data.enterChapter !== undefined) actions.enterChapter();
+    if (data.retry !== undefined) actions.retry();
     if (data.screen) actions.screen(data.screen as Screen);
     if (data.back !== undefined) actions.back();
     if (data.open !== undefined) actions.service();
@@ -246,6 +262,29 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     updateRecords();
   }
 
+  function renderIntro(): void {
+    const segmenter = new Intl.Segmenter(settings.language, { granularity: "grapheme" });
+    const chapterTitle = t("Tong er Mama");
+    let letterIndex = 0;
+    introTitle.setAttribute("aria-label", chapterTitle);
+    introTitle.innerHTML = chapterTitle.split(" ").map(word => {
+      const letters = Array.from(segmenter.segment(word), ({ segment }) =>
+        `<span class="intro-letter" style="--letter:${letterIndex++}">${segment}</span>`).join("");
+      return `<span class="intro-word" aria-hidden="true">${letters}</span>`;
+    }).join(" ");
+
+    for (const [element, copy] of [
+      [introChapter, t("Chapter {number}", { number: 1 })],
+      [introTagline, t("( show ’em how it’s done )")],
+    ] as const) {
+      element.innerHTML = copy.split(" ").map((word, index) =>
+        `<span class="intro-fade" style="--word:${index}">${word}</span>`).join(" ");
+    }
+    const guest = actions.online.launched && !actions.online.hosting;
+    introContinue.hidden = guest;
+    introWaiting.hidden = !guest;
+  }
+
   function refreshLanguage(state: RunState, started: boolean): void {
     document.documentElement.lang = settings.language;
     document.title = t("Deshi Cooking");
@@ -259,6 +298,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     get<HTMLImageElement>(title, ".title-logo").alt = t("Deshi Cooking");
     play.setAttribute("aria-label", t("Game information"));
     updateTitle(state, started);
+    if (!intro.hidden) renderIntro();
     if (!scrim.hidden) renderModal(state);
   }
 
@@ -295,6 +335,45 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
       <span class="service-watch" aria-hidden="true"></span>
       <span class="service-segments" aria-hidden="true">${segments}</span>
     </div>`;
+  }
+
+  function failureNewspaper(state: RunState): string {
+    const guest = actions.online.launched && !actions.online.hosting;
+    const stats = [
+      ["Day reached", number(state.day)],
+      ["Groups lost", number(state.misses)],
+      ["Served", number(state.served)],
+      ["Earned", "৳" + number(state.revenue)],
+    ] as const;
+    return `<article class="failure-page">
+      <header class="failure-masthead">
+        <div class="failure-edition"><strong>${t("Dhaka, Bangladesh")}</strong><span>${t("Evening edition")}</span></div>
+        <div class="failure-name" lang="bn"><span lang="${settings.language}" class="paper-reader-name">${t("Tong Sangbad")}</span><span aria-hidden="true">টং সংবাদ</span></div>
+        <b class="failure-status">${t("Game over")}</b>
+      </header>
+      <div class="failure-folio"><span>${t("Deshi Cooking")}</span><span>${t("Day {day}", { day: state.day })}</span></div>
+      <p class="failure-banner"><span>${t("Special report")}</span> <span aria-hidden="true">•</span> <span>${t("Stall closed")}</span></p>
+      <div class="failure-columns">
+        <figure class="failure-figure">
+          <img data-failure-photo alt="${t("The Chayer Tong kitchen at closing")}" width="840" height="630">
+          <figcaption>${t("Chayer Tong at closing, shortly after the third walkout.")}</figcaption>
+        </figure>
+        <div class="failure-story">
+          <h2 id="dialog-title">${t("Tong Mama lost his rizz along with his tong!")}</h2>
+          <p class="failure-deck">${t("Walkout puts an early lid on service")}</p>
+          <div class="failure-details">
+            <p class="failure-copy"><b>${t("Dhaka")}</b> — ${t("Tragedy struck today at the roadside tea stall as catastrophic kitchen management led to the total loss of street reputation (‘rizz’). Three customer groups walked out simultaneously after waiting 90 seconds for basic dudh cha.")}<br>
+              ${t("Witnesses report unboiled tea, charred singaras, and an unwashed cup crisis. “Mama had no rizz today,” complained local customers as they abandoned the tables.")}<br>
+              ${t("The stall was forced to shut down immediately.")}</p>
+            <dl class="failure-stats">${stats.map(([label, value]) => `<div><dt>${t(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>
+          </div>
+        </div>
+      </div>
+    </article>
+    <footer class="failure-actions">
+      ${guest ? `<p>${t("Waiting for the host.")}</p>` : `<button class="failure-retry" type="button" data-retry><span aria-hidden="true">↻</span> ${t("Try again")}</button>`}
+      <button class="failure-exit" type="button" data-screen="title">${t("Main menu")}</button>
+    </footer>`;
   }
 
   function renderModal(state: RunState): void {
@@ -341,20 +420,20 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         <button class="secondary" data-screen="settings">${t("Settings")}</button>
         <button class="secondary" data-screen="guide">${t("How to play")}</button>
         <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
+    } else if (screen === "results" && state.phase === "game_over") {
+      content(dialog, failureNewspaper(state));
     } else if (screen === "results") {
       content(dialog, `<div class="closing-ledger">
         <div class="closing-art" aria-hidden="true"></div>
         <div class="closing-page">
-          <h2 id="dialog-title" class="ledger-heading">${t(state.phase === "chapter_complete" ? "Tong er Mama complete" : "Closing time")}</h2>
-          <p>${t(state.phase === "chapter_complete" ? "Kacchi Mama unlocked" : "Three groups left this run.")}</p>
+          <h2 id="dialog-title" class="ledger-heading">${t("Tong er Mama complete")}</h2>
+          <p>${t("Kacchi Mama unlocked")}</p>
           ${ledgerRows([
             ["Day reached", number(state.day)],
             ["Served", number(state.served)],
             ["Earned", "৳" + number(state.revenue)],
-            ...(state.phase === "chapter_complete" ? [
-              ["Final day sales", "৳" + number(state.shiftSales)],
-              ["Speed bonus", "৳" + number(state.shiftBonus)],
-            ] as const : []),
+            ["Final day sales", "৳" + number(state.shiftSales)],
+            ["Speed bonus", "৳" + number(state.shiftBonus)],
             ["Reputation", number(records.reputation)],
           ])}
           <div class="dialog-actions"><button class="primary" data-start="${state.players.length > 1 ? "coop" : "solo"}">${t("New run")}</button>
@@ -515,20 +594,30 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
 
   function show(next: Screen, basedOnTitle: boolean, state: RunState, started: boolean): void {
     const wasModal = !scrim.hidden;
-    const isModal = next !== "title" && next !== "game";
+    const wasIntro = screen === "intro";
+    const isIntro = next === "intro";
+    const isFailure = next === "results" && state.phase === "game_over";
+    const isModal = !isIntro && next !== "title" && next !== "game";
     if (!wasModal && isModal && document.activeElement instanceof HTMLElement) previousFocus = document.activeElement;
     if (next !== "upgrades") shopMessage = "";
     screen = next;
     root.dataset.title = String(basedOnTitle);
     root.dataset.screen = next;
-    title.hidden = !basedOnTitle;
-    play.hidden = basedOnTitle;
+    title.hidden = isIntro || !basedOnTitle;
+    play.hidden = isIntro || isFailure || basedOnTitle;
+    intro.hidden = !isIntro;
     scrim.hidden = !isModal;
+    scrim.toggleAttribute("data-failure", isFailure);
     title.inert = isModal;
     play.inert = isModal;
-    if (isModal) {
+    if (isIntro) {
+      renderIntro();
+      introTitle.focus({ preventScroll: true });
+    } else if (isModal) {
       renderModal(state);
       dialog.focus();
+    } else if (wasIntro && next === "game") {
+      play.focus({ preventScroll: true });
     } else if (wasModal && previousFocus?.isConnected) {
       previousFocus.focus();
     }
@@ -537,6 +626,10 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
 
   return {
     show, renderModal, refreshLanguage, updateHud,
+    setFailurePhoto(photo: string): void {
+      const image = dialog.querySelector<HTMLImageElement>("[data-failure-photo]");
+      if (image && photo !== "data:,") image.src = photo;
+    },
     message(message: string): void {
       if (status.textContent !== message) status.textContent = message;
       status.hidden = message.length === 0;

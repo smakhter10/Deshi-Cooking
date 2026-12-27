@@ -8,6 +8,7 @@ export interface Stage {
   camera: THREE.OrthographicCamera;
   resize(width: number, height: number): void;
   render(): void;
+  photographStall(): string;
   dispose(): void;
 }
 
@@ -65,6 +66,24 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
     },
     render(): void {
       renderer.render(scene, camera);
+    },
+    photographStall(): string {
+      const size = renderer.getSize(new THREE.Vector2());
+      const pixelRatio = renderer.getPixelRatio();
+      const width = 840;
+      const height = 630;
+      const photoCamera = createIsoCamera(width / height);
+      fitIsoCamera(photoCamera, width / height, true);
+      // Render just the stall at newspaper proportions, including on portrait displays.
+      try {
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height, false);
+        renderer.render(scene, photoCamera);
+        return canvas.toDataURL("image/webp", 0.88);
+      } finally {
+        renderer.setPixelRatio(pixelRatio);
+        renderer.setSize(size.x, size.y, false);
+      }
     },
     dispose(): void {
       sun.shadow.map?.dispose();

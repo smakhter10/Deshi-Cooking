@@ -29,7 +29,7 @@ import { loadStallAssets } from "./renderer/stallAssets";
 import { loadGuestModels } from "./renderer/guestModels";
 import { buildWorld } from "./renderer/world";
 import { createScenery } from "./renderer/scenery";
-import { createDemoUi, type Screen, type Settings } from "./ui/demoUi";
+import { CHAPTER_INTRO_IMAGE, createDemoUi, type Screen, type Settings } from "./ui/demoUi";
 import { createTranslator } from "./ui/language";
 import type { MessageValues } from "./core/message";
 import { createEffects } from "./ui/effects";
@@ -71,7 +71,7 @@ async function bootstrap(): Promise<() => void> {
   }
   const startupTasks = [
     track(loadStallAssets()), track(loadGuestModels()), track(loadCookModel("ratan")), track(loadCookModel("mili")),
-    track(decodeImage("marigold-logo.webp")), track(decodeImage("main-menu.webp")),
+    track(decodeImage("marigold-logo.webp")), track(decodeImage("main-menu.webp")), track(decodeImage(CHAPTER_INTRO_IMAGE)),
     track(element<HTMLImageElement>(".loading-art").decode()),
   ] as const;
   progress.max = startupTasks.length;
@@ -96,6 +96,7 @@ async function bootstrap(): Promise<() => void> {
   let lastFrame = performance.now();
   let lastHud = 0;
   let sceneDirty = true;
+  let takeFailurePhoto = false;
   let prevPositions: Position[] = [];
   let rafId = 0;
   let worldRevision = 0;
@@ -232,6 +233,7 @@ async function bootstrap(): Promise<() => void> {
   }
 
   function show(next: Screen): void {
+    const enteringFromIntro = screen === "intro" && next === "game";
     if (next === "title") {
       online.stop();
       remoteRevision = -1;
@@ -247,16 +249,19 @@ async function bootstrap(): Promise<() => void> {
     }
     if (next === "settings" || next === "guide") previousScreen = screen;
     if (next === "title" || next === "lobby") titleContext = true;
-    if (next === "game" || next === "shop" || next === "upgrades" || next === "results" || next === "pause") titleContext = false;
+    if (next === "intro" || next === "game" || next === "shop" || next === "upgrades" || next === "results" || next === "pause") titleContext = false;
     screen = next;
     input.active = screen === "game";
-    input.clear();
+    // Keep a held Start button from also opening service as the chapter card closes.
+    if (!enteringFromIntro) input.clear();
     for (const player of state.players) delete player.velocity;
     accumulator = 0;
     prevPositions = state.players.map(player => ({ ...player.position }));
     app.dataset.title = String(titleContext);
+    app.dataset.screen = next;
     app.dataset.motion = String(settings.motion);
     ui.show(next, titleContext, state, started);
+    takeFailurePhoto = next === "results" && state.phase === "game_over";
     resize();
   }
 
@@ -293,6 +298,12 @@ async function bootstrap(): Promise<() => void> {
     layoutOriginal = null;
     started = true;
     input.coOp = coOp;
+    show("intro");
+    input.sampleInput(state.players[0]!.id, 0);
+  }
+
+  function enterChapter(): void {
+    if (screen !== "intro" || (online.launched && !online.hosting)) return;
     notify("Pick up water and tea leaves from the pictured bins.");
     show("game");
   }
@@ -338,6 +349,13 @@ async function bootstrap(): Promise<() => void> {
 
   const ui = createDemoUi(element("#ui"), {
     start,
+    enterChapter,
+    retry() {
+      if (screen !== "results" || state.phase !== "game_over") return;
+      if (online.launched && !online.hosting) return;
+      const host = online.launched && online.hosting;
+      start(!host && state.players.length > 1, host);
+    },
     online,
     launchLobby() { if (online.start()) start(false, true); },
     copyInvite() {
@@ -386,6 +404,14 @@ async function bootstrap(): Promise<() => void> {
 
   const down = (event: KeyboardEvent) => {
     if (event.repeat || (online.launched && !online.hosting)) return;
+    if (screen === "intro" && (event.code === "Enter" || event.code === "Space")) {
+      const button = event.target instanceof HTMLElement && event.target.closest("button");
+      if (!button) {
+        event.preventDefault();
+        enterChapter();
+      }
+      return;
+    }
     if (event.code === "Escape") {
       if (screen === "game" && arranging) layout();
       else if (screen === "game") show("pause");
@@ -503,6 +529,7 @@ async function bootstrap(): Promise<() => void> {
     const dt = Math.min(0.25, Math.max(0, (now - lastFrame) / 1000));
     lastFrame = now;
     const visitor = online.launched && !online.hosting;
+    if (screen === "intro" && !visitor && input.sampleInput(state.players[0]!.id, 0).confirm) enterChapter();
     if (online.hosting && online.launched) {
       const sharedScreen = screen === "settings" || screen === "guide" ? "pause" : screen;
       if (sharedScreen !== "title" && sharedScreen !== "lobby") {
@@ -567,6 +594,10 @@ async function bootstrap(): Promise<() => void> {
     views.appliances.sync(state, animationDt);
     labels.sync(state, activeCookingCatalog(state, CONFIG), screen === "game", views.items, carry?.object.id);
     if (now - lastHud >= 75 && screen === "game") renderHud(now, preview);
+    if (takeFailurePhoto) {
+      takeFailurePhoto = false;
+      ui.setFailurePhoto(stage.photographStall());
+    }
     stage.render();
   }
   rafId = requestAnimationFrame(render);
