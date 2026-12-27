@@ -8,6 +8,7 @@ const PANJABI_TONES: Readonly<Record<string, number>> = {
   GuestPanjabi: 1, GuestPanjabiTrim: 1.18, GuestPanjabiShadow: 0.81,
 };
 const STRIDE_LENGTH = 0.84;
+const ANGER_TINT = new THREE.Color(0xff513c);
 type GuestKind = typeof GUESTS[number];
 
 export interface GuestDrinkPose {
@@ -17,10 +18,14 @@ export interface GuestDrinkPose {
 
 export class GuestRenderer {
   readonly object = new THREE.Group();
+  private readonly presentation = new THREE.Group();
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions: THREE.AnimationAction[];
   private readonly grip: THREE.Object3D;
   private readonly tintMaterials = new Map<THREE.Material, THREE.Material>();
+  private angryMaterials?: { mesh: THREE.Mesh; normal: THREE.MeshStandardMaterial; angry: THREE.MeshStandardMaterial }[];
+  private angry = false;
+  private tremble = 0;
   private heading?: number;
   private seated = 0;
   private walking = 0;
@@ -42,7 +47,8 @@ export class GuestRenderer {
       node.material = tint;
     });
     this.object.name = kind + "-3d";
-    this.object.add(model);
+    this.presentation.add(model);
+    this.object.add(this.presentation);
     this.mixer = new THREE.AnimationMixer(model);
     this.actions = clips.map(clip => {
       const action = this.mixer.clipAction(clip).play();
@@ -83,6 +89,38 @@ export class GuestRenderer {
     this.object.rotation.y = this.heading;
   }
 
+  showAnger(angry: boolean, dt: number, reducedMotion: boolean): void {
+    if (angry !== this.angry) {
+      this.angry = angry;
+      if (angry && !this.angryMaterials) {
+        const tints = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+        const materials = (this.angryMaterials ??= []);
+        this.model.traverse(mesh => {
+          if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial)) return;
+          const normal = mesh.material;
+          let tint = tints.get(normal);
+          if (!tint) {
+            tint = normal.clone();
+            tint.color.lerp(ANGER_TINT, .61);
+            tint.emissive.setHex(0x7a160b);
+            tint.emissiveIntensity = .32;
+            tints.set(normal, tint);
+          }
+          materials.push({ mesh, normal, angry: tint });
+        });
+      }
+      for (const material of this.angryMaterials ?? []) {
+        material.mesh.material = angry ? material.angry : material.normal;
+      }
+    }
+
+    const tremble = angry && !reducedMotion;
+    this.tremble = tremble ? (this.tremble + dt * 10) % 1 : 0;
+    const wave = Math.sin(this.tremble * Math.PI * 2);
+    this.presentation.position.x = wave * .025;
+    this.presentation.rotation.z = wave * .03;
+  }
+
   glassPosition(target: THREE.Vector3): THREE.Vector3 {
     return this.grip.getWorldPosition(target);
   }
@@ -90,6 +128,8 @@ export class GuestRenderer {
   dispose(): void {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
+    const angryTints = new Set(this.angryMaterials?.map(material => material.angry));
+    angryTints.forEach(material => material.dispose());
     this.tintMaterials.forEach(material => material.dispose());
     this.object.removeFromParent();
   }

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { gridToWorld } from "../core/coords";
 import type { RunState } from "../core/run";
-import { CUSTOMER_MEAL_SECONDS, CUSTOMER_SIP_END, customerGlass, isCustomerSeated } from "../core/service";
+import { CUSTOMER_MEAL_SECONDS, CUSTOMER_SIP_END, customerGlass, customerMood, isCustomerSeated } from "../core/service";
 import type { GuestDrinkPose, GuestModels, GuestRenderer } from "./guestModels";
 import type { GuestGlassMotion } from "./itemView";
 import { cssPalette } from "./clothingPalette";
@@ -44,6 +44,7 @@ export function createServiceView(models: GuestModels) {
         const glass = !reducedMotion && customer.status === "eating" ? customerGlass(state, customer) : undefined;
         const drink = glass ? drinkMotion(customer.eatingTime) : undefined;
         actor.pose(customer.facing, travel, moving, isCustomerSeated(customer), dt, reducedMotion, drink);
+        actor.showAnger(customerMood(customer, state.practice) === "angry", dt, reducedMotion);
         if (glass && drink && drink.lift > 0) {
           glasses.set(glass.id, {
             position: actor.glassPosition(new THREE.Vector3()),

@@ -1,7 +1,7 @@
 import { POWER_UPS, UPGRADES, serviceLimit, shopOffers, type PowerUpId, type UpgradeId } from "../core/chapter";
-import { canCallCustomer, type RunState } from "../core/run";
-import { isCustomerSeated } from "../core/service";
-import { foodArt, portraitArt } from "../data/art";
+import type { RunState } from "../core/run";
+import { customerMood, customerPatienceFraction, isCustomerSeated } from "../core/service";
+import { foodArt, glassArt, portraitArt } from "../data/art";
 import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
 import { APRONS, type OnlineRoom } from "../online";
 import { createTranslator, displayNumber, type Language } from "./language";
@@ -39,8 +39,6 @@ export interface UiActions {
   screen(screen: Screen): void;
   back(): void;
   service(): void;
-  practice(withPair: boolean): void;
-  ringBell(): void;
   nextDay(): void;
   purchase(id: UpgradeId): boolean;
   modifier(slot: number): void;
@@ -60,8 +58,8 @@ const POWER_ART: Record<PowerUpId, string> = {
   extra_glass: CARD_ART + "cups.webp",
   quick_rinse: CARD_ART + "sink.webp",
   first_wash: CARD_ART + "sink.webp",
-  hot_kettle: CARD_ART + "chula.webp",
-  second_pour: foodArt("dudh_cha"),
+  hot_kettle: foodArt("dudh_cha"),
+  second_pour: glassArt(false),
   patient_queue: CARD_ART + "stool.webp",
   regulars: CARD_ART + "table.webp",
   keep_posted: CARD_ART + "table.webp",
@@ -85,7 +83,6 @@ const GUIDE_STEPS = [
   ["Cook.","Press <kbd>E</kbd> at the loaded stove. Grab a clean glass from the holder and press <kbd>E</kbd> beside the finished pot to fill it."],
   ["Serve.","Match the picture above a customer. Hold the dish, face their table and press <kbd>E</kbd>."],
   ["Wash.","Press <kbd>E</kbd> to put dirty dishware in the sink. Hold <kbd>F</kbd> until the bar is full, then press <kbd>F</kbd> to pick it up. The sink clears burnt pots too."],
-  ["Practice before opening.","Try the current menu with one guest or two at a shared table. Ring the service bell for the next round."],
   ["Arrange before opening.","Turn on Arrange Stall. Use <kbd>F</kbd> to lift and place furniture. Green means the spot is valid. <kbd>E</kbd> cancels the move."],
 ] as const;
 
@@ -156,12 +153,15 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (data.screen) actions.screen(data.screen as Screen);
     if (data.back !== undefined) actions.back();
     if (data.open !== undefined) actions.service();
-    if (data.practice !== undefined) actions.practice(data.practice === "pair");
-    if (data.bell !== undefined) actions.ringBell();
     if (data.next !== undefined) actions.nextDay();
     if (data.buy) {
       shopMessage = actions.purchase(data.buy as UpgradeId) ? "" : "No room or cash for this purchase.";
-      return renderModal(modalState);
+      renderModal(modalState);
+      const purchases = [...dialog.querySelectorAll<HTMLButtonElement>("[data-buy]:not(:disabled)")];
+      (purchases.find(candidate => candidate.dataset.buy === data.buy)
+        ?? purchases[0]
+        ?? dialog.querySelector<HTMLButtonElement>("[data-back]"))?.focus({ preventScroll: true });
+      return;
     }
     if (data.host !== undefined) void actions.online.host();
     if (data.launch !== undefined) actions.launchLobby();
@@ -274,11 +274,12 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
       <b aria-hidden="true">${number(amount)}</b></span>`;
   }
 
-  function powerCard(id: PowerUpId, modifier = ""): string {
+  function powerCard(id: PowerUpId): string {
     const card = POWER_UPS[id];
-    return `<article class="power-card ${modifier}">
-      <img src="${POWER_ART[id]}" alt=""><div><h3>${t(card.name)}</h3><p>${t(card.description)}</p></div>
-    </article>`;
+    return `<div class="power-card">
+      <img src="${POWER_ART[id]}" alt="" width="56" height="56">
+      <div><b>${t(card.name)}</b><p>${t(card.description)}</p></div>
+    </div>`;
   }
 
   function serviceMeter(state: RunState): string {
@@ -381,36 +382,43 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     } else if (screen === "upgrades") {
       const offers = new Map(shopOffers(state).map(offer => [offer.id, offer]));
       const groups = SHOP_GROUPS.map(({ title, ids }) => {
-        const cards = ids.map(id => {
+        const rows = ids.map(id => {
           const upgrade = UPGRADES[id];
           const offer = offers.get(id);
           const locked = state.day < upgrade.day;
-          const price = offer?.price ?? upgrade.prices[0];
-          const status = locked ? t("Day {day}", { day: upgrade.day }) : t("Installed");
-          return `<article class="shop-card" data-locked="${locked}">
-            <h4>${t(upgrade.name)}</h4>
-            <img src="${CARD_ART + id}.webp" alt="">
-            <p>${t(offer?.effect ?? upgrade.effects[locked ? 0 : upgrade.effects.length - 1]!)}</p>
-            ${offer ? `<button class="shop-price" type="button" data-buy="${id}" aria-label="${t("Buy {item} for ৳{price}", { item: t(upgrade.name), price })}"${state.money < price ? " disabled" : ""}>৳${number(price)}</button>`
-              : `<span class="shop-card-status">${status}</span>`}
-          </article>`;
+          const effect = offer?.effect ?? upgrade.effects[locked ? 0 : upgrade.effects.length - 1]!;
+          return `<li class="stock-row" data-locked="${locked}">
+            <img src="${CARD_ART + id}.webp" alt="" width="56" height="56">
+            <div class="stock-copy"><b>${t(upgrade.name)}</b><p>${t(effect)}</p></div>
+            ${offer ? `<button class="shop-price" type="button" data-buy="${id}"
+              aria-label="${t("Buy {item} for ৳{price}", { item: t(upgrade.name), price: offer.price })}"${state.money < offer.price ? " disabled" : ""}>৳${number(offer.price)}</button>`
+              : `<span class="stock-status">${t(locked ? "Available day {day}" : "Installed", { day: upgrade.day })}</span>`}
+          </li>`;
         }).join("");
-        return `<section class="shop-category"><h3>${t(title)}</h3><div class="shop-grid">${cards}</div></section>`;
+        return `<section class="stock-section"><h3>${t(title)}</h3><ul class="stock-list">${rows}</ul></section>`;
       }).join("");
-      content(dialog, `<div class="shop-heading"><h2 id="dialog-title">${t("Stall upgrades")}</h2>${cashBadge(state.money)}</div>
-        ${groups}
-        ${state.cards.length ? `<section class="shop-category"><h3>${t("Active power-ups")}</h3>
-          <div class="active-powers">${state.cards.map(id => powerCard(id, "power-card-compact")).join("")}</div></section>` : ""}
-        ${shopMessage ? `<p role="status">${t(shopMessage)}</p>` : ""}
-        <div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button></div>`);
+      content(dialog, `<div class="market-ledger">
+        <header class="market-sign">
+          <div class="market-header"><h2 id="dialog-title">${t("Stall upgrades")}</h2>
+            <div class="market-cash"><span aria-hidden="true">${t("Cash")}</span>${cashBadge(state.money)}</div>
+          </div>
+          <div class="market-painted-panel" aria-hidden="true"></div>
+        </header>
+        <div class="market-catalog">${groups}
+          ${state.cards.length ? `<section class="stock-section"><h3>${t("Active power-ups")}</h3>
+            <ul class="active-powers">${state.cards.map(id => "<li>" + powerCard(id) + "</li>").join("")}</ul></section>` : ""}
+          ${shopMessage ? `<p class="market-message" role="status">${t(shopMessage)}</p>` : ""}
+          <div class="market-footer"><button class="primary" data-back>${t("Done")}</button></div>
+        </div>
+      </div>`);
     } else if (screen === "shop") {
       const visitor = actions.online.launched && !actions.online.hosting;
       const draft = Array.from({ length: state.draftSize }, (_, slot) =>
         `<button class="modifier" data-modifier="${slot}"${visitor ? " disabled" : ""}>
-          <img src="${CARD_ART}seal.webp" alt=""><b>${t("Card {number}", { number: slot + 1 })}</b></button>`).join("");
+          <img src="${CARD_ART}seal.webp" alt="" width="51" height="51"><b>${t("Card {number}", { number: slot + 1 })}</b></button>`).join("");
       const shift = state.shiftStart;
       const lastCard = state.cards.at(-1);
-      content(dialog, `<section class="shift-ledger" aria-labelledby="dialog-title">
+      content(dialog, `<div class="closing-spread"><section class="shift-ledger" aria-labelledby="dialog-title">
         <div class="shift-page">
           <p class="ledger-day">${t("Day {day} complete", { day: state.day })}</p>
           <h2 id="dialog-title" class="ledger-heading">${t("Shift results")}</h2>
@@ -422,14 +430,17 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
             ["Speed bonus", "৳" + number(state.shiftBonus) + (state.bonusPercent ? " · +" + number(state.bonusPercent) + "%" : "")],
             ["Earned this shift", "৳" + number(state.shiftSales + state.shiftTips + state.shiftBonus)],
           ])}
-        </div><div class="shift-art" aria-hidden="true"></div>
+        </div>
       </section>
-        ${draft ? `<h3>${t("Choose a face-down card")}</h3><div class="modifier-grid">${draft}</div>`
-          : lastCard ? `<section class="power-reveal"><h3>${t("Power-up added")}</h3>${powerCard(lastCard)}</section>` : ""}
-        ${visitor ? `<p>${t("Waiting for the host.")}</p>` : ""}
-        <div class="dialog-actions"><button class="primary" data-next${draft || visitor ? " disabled" : ""}>
-          ${t("Prepare day {day}", { day: state.day + 1 })} <span aria-hidden="true">→</span></button>
-          <button class="text-button" data-screen="title">${t("Main menu")}</button></div>`);
+        <section class="closing-cards">
+          ${draft ? `<h3>${t("Choose a face-down card")}</h3><div class="modifier-grid">${draft}</div>`
+            : lastCard ? `<h3>${t("Power-up added")}</h3>${powerCard(lastCard)}` : ""}
+          ${visitor ? `<p>${t("Waiting for the host.")}</p>` : ""}
+        </section>
+        <div class="dialog-actions closing-actions"><button class="primary" data-next${draft || visitor ? " disabled" : ""}>
+          ${t("Prepare day {day}", { day: state.day + 1 })}</button>
+          <button class="text-button" data-screen="title">${t("Main menu")}</button></div>
+      </div>`);
     }
     if (hadFocus && !dialog.contains(document.activeElement)) dialog.focus();
   }
@@ -445,9 +456,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     orderPanel.hidden = state.phase === "preparation" && state.day < 8 && seated.length === 0 && queue === 0;
     const tickets = seated.map(customer => {
       const seconds = Math.ceil(Math.max(0, customer.patience));
-      const percent = Math.round(seconds / customer.maxPatience * 100);
+      const percent = Math.round(customerPatienceFraction(customer) * 100);
       const isDrink = CONFIG.recipes.find(recipe => recipe.resultDish === customer.dish)?.servingContainer === "cup";
-      const urgent = customer.status === "ordering" && percent < 22;
+      const urgent = customerMood(customer, state.practice) === "angry";
       const orderStatus = customer.status === "served" ? t("Waiting for other order")
         : customer.status === "eating" ? t(isDrink ? "Drinking" : "Eating") : state.practice ? "" : t("{seconds}s", { seconds });
       return `<article class="order-card"><div class="order-row">
@@ -474,13 +485,11 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           ${ingredients ? `<div class="ingredient-icons">${ingredients}</div>` : ""}</div></div>`;
     }).join(""));
     const visitor = actions.online.launched && !actions.online.hosting;
-    const practiceButtons = actions.online.launched ? "" : `<button class="secondary" data-practice>${t("Practice")}</button><button class="secondary" data-practice="pair">${t("Practice for two")}</button>`;
     const phaseMarkup = visitor ? `<button class="text-button" data-screen="title">${t("Leave run")}</button>` : state.phase === "preparation"
       ? `<button class="secondary" data-layout aria-pressed="${arranging}">${t(arranging ? "Done arranging" : "Arrange stall")}</button>`
-        + (!arranging ? `<button class="secondary" data-screen="upgrades">${t("Stall upgrades")}</button>${practiceButtons}
+        + (!arranging ? `<button class="secondary" data-screen="upgrades">${t("Stall upgrades")}</button>
           <button class="primary" data-open>${t("Open service")} <kbd>Enter</kbd></button>` : "")
-      : (state.practice ? `<button class="secondary" data-practice>${t("End practice")}</button>` : "")
-        + (canCallCustomer(state) ? `<button class="secondary" data-bell>${t(state.practiceTableId ? "Call next pair" : "Call next customer")}</button>` : "");
+      : "";
     const focusedAction = phase.querySelector<HTMLButtonElement>("button:focus");
     const action = focusedAction?.getAttributeNames().find(name => name.startsWith("data-"));
     content(phase, phaseMarkup);

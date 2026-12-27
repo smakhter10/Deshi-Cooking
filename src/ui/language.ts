@@ -369,7 +369,9 @@ const bangla: Readonly<Record<string, string>> = {
   "Furniture swapped · place the one you picked up.": "আসবাব বদলানো হয়েছে · হাতে থাকা আসবাবটি রাখুন।",
   "Equipment": "সরঞ্জাম",
   "Installed": "লাগানো হয়েছে",
+  "Available day {day}": "দিন {day} থেকে পাওয়া যাবে",
   "Buy {item} for ৳{price}": "৳{price} দিয়ে {item} কিনুন",
+  "Impatient customer": "অধৈর্য অতিথি",
 };
 
 const banglaNumbers = new Intl.NumberFormat("bn-BD", { useGrouping: false });

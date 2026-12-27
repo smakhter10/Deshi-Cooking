@@ -3,7 +3,7 @@ import { CONFIG, newDemo } from "../data/demo";
 import { ARRIVAL_GAP, CUSTOMER_PROGRESSION, FIRST_ARRIVAL_GAP, POWER_UPS, serviceLimit } from "./chapter";
 import { createDishItem, getContainerContents } from "./items";
 import { activeCookingCatalog, buyUpgrade, choosePowerUp, nextDay, startService, updateRun, type RunState } from "./run";
-import { entranceOf, findSeats } from "./service";
+import { customerMood, entranceOf, findSeats } from "./service";
 import type { Direction, PlayerInput } from "./types";
 
 function tick(run: RunState, seconds: number, input?: PlayerInput) {
@@ -87,6 +87,28 @@ it.each([
   expect(run.customers[0]?.maxPatience).toBe(patience + 15);
   tick(run, 8);
   expect(run.customers[0]).toMatchObject({ status: "ordering", maxPatience: patience + 12 });
+});
+
+it("signals low food patience and below-half queue patience only while a customer is waiting", () => {
+  const run = newDemo(11, false, false);
+  startService(run, CONFIG);
+  run.schedule = [{ at: 0, dish: "lal_cha", partyId: 1 }];
+  tick(run, 8);
+  const guest = run.customers[0]!;
+  guest.patience = guest.maxPatience * .22;
+  expect(customerMood(guest)).toBe("calm");
+  guest.patience -= 1;
+  expect(customerMood(guest)).toBe("angry");
+  expect(customerMood(guest, true)).toBe("calm");
+  guest.status = "served";
+  expect(customerMood(guest)).toBe("calm");
+  guest.status = "waiting";
+  guest.patience = guest.maxPatience / 2;
+  expect(customerMood(guest)).toBe("calm");
+  guest.patience -= 1;
+  expect(customerMood(guest)).toBe("impatient");
+  guest.status = "leaving";
+  expect(customerMood(guest)).toBe("calm");
 });
 
 it("opens the bun stand and serves a Butter Bun by hand, then cooks and plates Singara on day six", () => {

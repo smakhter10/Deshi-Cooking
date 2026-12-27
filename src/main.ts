@@ -5,8 +5,8 @@ import { createPlayer } from "./core/player";
 import { createOnline, normalizeRoom, type OnlineFrame } from "./online";
 import { facedTile } from "./core/interaction";
 import {
-  activeCookingCatalog, arrangementTarget, beginPractice, buyUpgrade, callCustomer, canArrange, canPlaceFurniture, choosePowerUp, liftFurniture,
-  nextDay, placeFurniture, restoreFurnitureLayout, startService, updateRun, type FurnitureCarry, type RunEvent, type RunState,
+  activeCookingCatalog, arrangementTarget, buyUpgrade, canArrange, canPlaceFurniture, choosePowerUp, liftFurniture,
+  nextDay, placeFurniture, restoreFurnitureLayout, startService, updateRun, type FurnitureCarry, type RunEvent,
 } from "./core/run";
 import type { GameEvent, GridState, PlayerInput, Position } from "./core/types";
 import { foodArt } from "./data/art";
@@ -34,7 +34,6 @@ import { createTranslator } from "./ui/language";
 import type { MessageValues } from "./core/message";
 import { createEffects } from "./ui/effects";
 import { cookingLabel, playerHud } from "./ui/gameHud";
-import { createPracticeGuide } from "./ui/practiceGuide";
 import { clearCheckpoint, loadRecords, loadSettings, writeStorage } from "./ui/storage";
 
 const FIXED_DT = 1 / 60;
@@ -84,8 +83,6 @@ async function bootstrap(): Promise<() => void> {
   clearCheckpoint();
   let state = newDemo(1, false, settings.relaxed);
   input.coOp = state.players.length > 1;
-  let practiceOriginal: RunState | null = null;
-  let practiceGuide: ReturnType<typeof createPracticeGuide> | null = null;
   let screen: Screen = "title";
   let started = false;
   let titleContext = true;
@@ -242,8 +239,6 @@ async function bootstrap(): Promise<() => void> {
     if (next === "title" && started) {
       disposeViews();
       state = newDemo(1, false, settings.relaxed);
-      practiceOriginal = null;
-      practiceGuide = null;
       started = false;
       arranging = false;
       carry = null;
@@ -292,8 +287,6 @@ async function bootstrap(): Promise<() => void> {
       const spawns = [{x:5,y:6}, {x:5,y:5}, {x:3,y:5}, {x:2,y:5}];
       state.players = online.roster.map((member, index) => createPlayer(member.id, spawns[index]!, "up"));
     }
-    practiceOriginal = null;
-    practiceGuide = null;
     views = createViews();
     arranging = false;
     carry = null;
@@ -312,45 +305,6 @@ async function bootstrap(): Promise<() => void> {
     carry = null;
     effects.play("click", settings.volume);
     notify("Service started · watch for the first order");
-  }
-
-  function restorePrep(): void {
-    if (!practiceOriginal) return;
-    disposeViews();
-    state = practiceOriginal;
-    practiceOriginal = null;
-    practiceGuide = null;
-    views = createViews();
-  }
-
-  function practice(withPair: boolean): void {
-    if (practiceOriginal) {
-      restorePrep();
-      notify("Practice ended. Your stall is ready for preparation.");
-      show("game");
-      return;
-    }
-    if (screen !== "game" || online.launched || arranging) return;
-    const session = beginPractice(state, CONFIG, withPair);
-    if (!session) {
-      if (withPair) notify("Set out a table with two reachable stools to practice with two guests.");
-      return;
-    }
-    disposeViews();
-    practiceOriginal = state;
-    practiceGuide = withPair ? null : createPracticeGuide(t);
-    state = session;
-    arranging = false;
-    carry = null;
-    views = createViews();
-    notify("Practice shift · customers never lose patience");
-    show("game");
-  }
-
-  function ringBell(): void {
-    if (screen !== "game" || !callCustomer(state, CONFIG)) return;
-    effects.play("click", settings.volume);
-    notify("Service bell rung");
   }
 
   function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
@@ -399,7 +353,7 @@ async function bootstrap(): Promise<() => void> {
       if (next === "game") resume();
       else show(next);
     },
-    back, service, layout, practice, ringBell, setting: setSetting,
+    back, service, layout, setting: setSetting,
     nextDay() {
       if (online.launched && !online.hosting) return;
       if (!nextDay(state, CONFIG)) return;
@@ -540,8 +494,7 @@ async function bootstrap(): Promise<() => void> {
       return [{ ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] }];
     });
     ui.updateHud(state, hands, cookingLabel(state, runConfig), arranging);
-    const practiceHint = practiceGuide?.(state) ?? "";
-    ui.message(now < noticeUntil ? notice : practiceHint);
+    ui.message(now < noticeUntil ? notice : "");
     lastHud = now;
   }
 

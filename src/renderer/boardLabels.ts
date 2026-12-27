@@ -3,6 +3,7 @@ import { gridToWorld } from "../core/coords";
 import { getPhaseDuration, getPhaseProgress, type CookingCatalog } from "../core/cooking";
 import { getContainerContents, getItemsOnObject } from "../core/items";
 import { dishwareAtSink, dishwareNeedsWash, washDuration, type RunState } from "../core/run";
+import { customerMood, customerPatienceFraction } from "../core/service";
 import type { Position } from "../core/types";
 import { foodArt, glassArt } from "../data/art";
 import { ITEMS } from "../data/demo";
@@ -51,6 +52,22 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
 
     if (active) {
       for (const customer of state.customers) {
+        const mood = customerMood(customer, state.practice);
+        if (mood === "impatient") {
+          const cloud = badge("queue-" + customer.id, "queue-anger-cloud", customer.position, 1.53);
+          if (!cloud.firstChild) {
+            cloud.setAttribute("role", "img");
+            const face = document.createElement("span");
+            face.className = "queue-anger-face";
+            face.setAttribute("aria-hidden", "true");
+            face.append(document.createElement("i"), document.createElement("i"));
+            cloud.append(face);
+          }
+          if (cloud.dataset.locale !== locale) {
+            cloud.dataset.locale = locale;
+            cloud.setAttribute("aria-label", t("Impatient customer"));
+          }
+        }
         if (customer.status !== "ordering") continue;
         const label = badge("guest-" + customer.id, "order-bubble", customer.position, 1.29);
         const signature = locale + customer.dish;
@@ -62,12 +79,16 @@ export function createBoardIndicators(root: HTMLElement, canvas: HTMLCanvasEleme
           const patienceBar = document.createElement("i");
           patienceBar.className = "bubble-patience";
           patienceBar.setAttribute("aria-hidden", "true");
-          label.replaceChildren(icon, patienceBar);
+          const steam = document.createElement("span");
+          steam.className = "anger-steam";
+          steam.setAttribute("aria-hidden", "true");
+          steam.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+          label.replaceChildren(icon, patienceBar, steam);
         }
-        const fraction = Math.max(0, Math.min(1, customer.patience / customer.maxPatience));
+        const fraction = customerPatienceFraction(customer);
         label.style.setProperty("--remaining", Math.round(fraction * 100) + "%");
         label.classList.toggle("timed", !state.practice);
-        label.classList.toggle("urgent", !state.practice && fraction < 0.22);
+        label.classList.toggle("urgent", mood === "angry");
       }
 
       for (const appliance of state.appliances) {

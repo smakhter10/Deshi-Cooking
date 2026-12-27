@@ -32,6 +32,18 @@ export interface Customer {
   handFoodId?: string;
 }
 
+export function customerPatienceFraction(customer: Customer): number {
+  return Math.max(0, Math.min(1, customer.patience / customer.maxPatience));
+}
+
+export function customerMood(customer: Customer, practice = false): "calm" | "impatient" | "angry" {
+  if (practice) return "calm";
+  const patience = customerPatienceFraction(customer);
+  if (customer.status === "ordering" && patience < .22) return "angry";
+  if (customer.status === "waiting" && patience < .5) return "impatient";
+  return "calm";
+}
+
 export function isCustomerSeated(customer: Customer): boolean {
   return customer.status === "ordering" || customer.status === "served" || customer.status === "eating";
 }
