@@ -245,21 +245,22 @@ async function bootstrap(): Promise<() => void> {
   function show(next: Screen): void {
     const enteringFromIntro = screen === "intro" && next === "game";
     if (next !== screen) {
+      effects.stopScope("screen");
       if (next === "intro") {
         effects.preload(["footsteps-packed-earth", "game-over-newspaper", "ingredient-bin", "tea-glass-pickup",
           "chula-ignite", "dishwashing-loop", "tea-simmer-loop", "service-open-bell", "order-bubble"]);
-        effects.play("chapter-plaque", { gain: .72 });
-        effects.play("chapter-letter-pop", { delay: .24, gain: .42 });
-        effects.play("chapter-letter-pop", { delay: .58, gain: .36 });
+        effects.play("chapter-plaque", { gain: .72, scope: "screen" });
+        effects.play("chapter-letter-pop", { delay: .24, gain: .42, scope: "screen" });
+        effects.play("chapter-letter-pop", { delay: .58, gain: .36, scope: "screen" });
       } else if (next === "shop") {
-        effects.play("closing-ledger-open");
-        effects.play("daily-cash-tally", { delay: .26, gain: .64 });
-        if (state.shiftBonus > 0) effects.play("daily-speed-bonus", { delay: .88, gain: .68 });
+        effects.play("closing-ledger-open", { scope: "screen" });
+        effects.play("daily-cash-tally", { delay: .26, gain: .64, scope: "screen" });
+        if (state.shiftBonus > 0) effects.play("daily-speed-bonus", { delay: .88, gain: .68, scope: "screen" });
       } else if (next === "results") {
-        if (state.phase === "game_over") effects.play("game-over-newspaper", { delay: .17, gain: 1 });
+        if (state.phase === "game_over") effects.play("game-over-newspaper", { delay: .17, gain: 1, scope: "screen" });
         else {
-          effects.play("closing-ledger-open");
-          effects.play("daily-speed-bonus", { delay: .26 });
+          effects.play("closing-ledger-open", { scope: "screen" });
+          effects.play("daily-speed-bonus", { delay: .26, scope: "screen" });
         }
       }
       if (next === "lobby") lobbyPlayers = online.roster.length;

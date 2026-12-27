@@ -5,19 +5,34 @@ const tracks = new Map(Object.entries(files).map(([file, url]) => [file.split("/
 
 type Bus = "effects" | "ambience";
 type Clip = { offset: number; duration: number };
-type Playback = { bus?: Bus; gain?: number; delay?: number; clip?: Clip };
+type Playback = { bus?: Bus; gain?: number; delay?: number; clip?: Clip; scope?: string; maxLatency?: number };
 type Loop = { bus: Bus; gain: number; source?: AudioBufferSourceNode; level?: GainNode; retryAt?: number };
+type Voice = { source: AudioBufferSourceNode; level: GainNode; start: number; end: number };
+type Scope = { lastCue: Map<string, number>; voices: Set<Voice> };
+export type Footing = "mud" | "water" | undefined;
 
 const short: Readonly<Record<string, number>> = {
   "menu-focus": .17, "menu-confirm": .22, "menu-back": .23, "settings-detent": .18,
   "chapter-letter-pop": .16, "order-bubble": .36, "action-blocked": .35,
   "tea-glass-pickup": .46, "empty-glass-set-down": .4, "filled-glass-set-down": .48,
-  "footsteps-damp-earth": .44, "puddle-step": .60,
+  "footsteps-damp-earth": .32, "puddle-step": .36,
+  "customer-stand": .66, "customer-angry-steam": .58,
+  "sink-tap-on": .32, "chula-ignite": .56, "singara-into-oil": .65,
 };
 const footfalls: readonly Clip[] = [
   { offset: 0, duration: .26 }, { offset: .63, duration: .28 },
   { offset: 1.24, duration: .34 }, { offset: 1.86, duration: .28 }, { offset: 2.47, duration: .25 },
 ];
+
+function holdGain(param: AudioParam, time: number): void {
+  if (typeof param.cancelAndHoldAtTime === "function") {
+    param.cancelAndHoldAtTime(time);
+  } else {
+    const level = param.value;
+    param.cancelScheduledValues(time);
+    param.setValueAtTime(level, time);
+  }
+}
 
 function cueStart(buffer: AudioBuffer): number {
   const wave = buffer.getChannelData(0);
@@ -38,19 +53,24 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
   let context: AudioContext | undefined;
   let buses: Record<Bus, GainNode> | undefined;
   const volumes = { effects: effectsVolume, ambience: ambienceVolume };
+  const targets: Partial<Record<Bus, number>> = {};
   const buffers = new Map<string, Promise<AudioBuffer | undefined>>();
   const onsets = new WeakMap<AudioBuffer, number>();
   const loops = new Map<string, Loop>();
   const lastCue = new Map<string, number>();
+  const scopes = new Map<string, Scope>();
   let disposed = false;
 
   function mix(): void {
     if (!buses || !context) return;
     for (const bus of ["effects", "ambience"] as const) {
       const level = document.hidden ? 0 : (volumes[bus] / 100) ** 1.4;
+      if (targets[bus] === level) continue;
+      targets[bus] = level;
+      const now = context.currentTime;
       const param = buses[bus].gain;
-      param.cancelScheduledValues(context.currentTime);
-      param.setTargetAtTime(level, context.currentTime, .025);
+      holdGain(param, now);
+      param.setTargetAtTime(level, now, .025);
     }
   }
 
@@ -120,6 +140,23 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
     for (const name of names) void load(name);
   }
 
+  function stopScope(name: string): void {
+    const scope = scopes.get(name);
+    if (!scope || !context) return;
+    scopes.delete(name);
+    const now = context.currentTime;
+    for (const { source, level, start, end } of scope.voices) {
+      if (end <= now) continue;
+      if (start > now) {
+        source.stop(now);
+        continue;
+      }
+      holdGain(level.gain, now);
+      level.gain.setTargetAtTime(0, now, .007);
+      source.stop(Math.min(end, now + .035));
+    }
+  }
+
   function play(name: string, options: Playback = {}): void {
     const ctx = context;
     const channel = options.bus ?? "effects";
@@ -127,10 +164,15 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
     if (!ctx || !bus || volumes[channel] === 0 || document.hidden) return;
     const requested = performance.now();
     const scheduled = requested + (options.delay ?? 0) * 1000;
-    if (scheduled - (lastCue.get(name) ?? -Infinity) < 68) return;
-    lastCue.set(name, scheduled);
+    const scopeName = options.scope;
+    const scope: Scope | undefined = scopeName ? (scopes.get(scopeName) ?? { lastCue: new Map(), voices: new Set() }) : undefined;
+    if (scopeName && scope) scopes.set(scopeName, scope);
+    const cues = scope?.lastCue ?? lastCue;
+    if (scheduled - (cues.get(name) ?? -Infinity) < 68) return;
+    cues.set(name, scheduled);
     void load(name)?.then(buffer => {
-      if (!buffer || disposed || document.hidden || performance.now() - requested > 800) return;
+      if (!buffer || disposed || volumes[channel] === 0 || document.hidden || performance.now() - requested > (options.maxLatency ?? 800) ||
+          (scopeName && scopes.get(scopeName) !== scope)) return;
       let onset = onsets.get(buffer);
       if (onset === undefined && !options.clip) {
         onset = cueStart(buffer);
@@ -143,8 +185,14 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       const level = ctx.createGain();
       source.buffer = buffer;
       source.connect(level).connect(bus);
-      source.onended = () => { source.disconnect(); level.disconnect(); };
       const start = ctx.currentTime + Math.max(0, (scheduled - performance.now()) / 1000);
+      const voice = { source, level, start, end: start + duration };
+      scope?.voices.add(voice);
+      source.onended = () => {
+        source.disconnect();
+        level.disconnect();
+        scope?.voices.delete(voice);
+      };
       const gain = options.gain ?? .8;
       level.gain.setValueAtTime(gain, start);
       level.gain.setValueAtTime(gain, start + Math.max(0, duration - .025));
@@ -172,10 +220,15 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
   document.addEventListener("visibilitychange", mix);
 
   return {
-    unlock, preload, play, setLoop,
-    footstep(index: number) {
-      const clip = footfalls[index % footfalls.length]!;
-      play("footsteps-packed-earth", { clip, gain: index % footfalls.length === 0 ? .35 : .53 });
+    unlock, preload, play, setLoop, stopScope,
+    footstep(index: number, scope: string, footing: Footing, guest: boolean) {
+      if (footing) {
+        play(footing === "water" ? "puddle-step" : "footsteps-damp-earth", { gain: .32, scope, maxLatency: 130 });
+      } else {
+        const clip = footfalls[index % footfalls.length]!;
+        const gain = index % footfalls.length === 0 ? .35 : .53;
+        play("footsteps-packed-earth", { clip, gain: guest ? gain * .55 : gain, scope, maxLatency: 130 });
+      }
     },
     setVolumes(effects: number, ambience: number) {
       volumes.effects = effects;

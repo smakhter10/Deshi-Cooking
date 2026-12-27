@@ -4,7 +4,7 @@ import { facedTile } from "../core/interaction";
 import type { FurnitureCarry, RunState } from "../core/run";
 import { CUSTOMER_MEAL_SECONDS, customerMood, entranceOf, isCustomerSeated } from "../core/service";
 import type { Customer } from "../core/service";
-import type { CookingState, GridObject, IngredientType, ItemState, PlayerState } from "../core/types";
+import type { CookingState, GridObject, IngredientType, ItemState, Position } from "../core/types";
 import { entranceFooting, ROAD_OFFSET_FROM_STALL } from "../renderer/groundArt";
 import type { Effects } from "./effects";
 
@@ -14,8 +14,7 @@ type Walk = { x: number; y: number; distance: number; step: number; movedAt: num
 const ingredientSound: Partial<Record<IngredientType, string>> = {
   water: "water-into-kettle", milk: "milk-into-kettle", tea_leaves: "tea-leaves-added",
 };
-const outdoorDetails = ["distant-birds", "rickshaw-pass", "passing-conversation"] as const;
-
+const outdoorDetails = ["distant-birds", "rickshaw-pass"] as const;
 function furnitureSound(object: GridObject): string {
   if (object.type === "stool") return "mora-stool-move";
   if (object.type === "stove" || object.type === "fryer" || object.type === "wash_station") return "appliance-place";
@@ -37,7 +36,7 @@ function placedSound(state: RunState, item: ItemState): string | undefined {
   if (object?.type === "wash_station") return "dirty-dish-into-sink";
   if (item.inUse) return undefined;
   if (item.type === "plate") return "plate-stack";
-  if (item.type === "cooking_pot") return "kettle-on-chula";
+  if (item.type === "cooking_pot" && (object?.type === "stove" || object?.type === "fryer")) return "kettle-on-chula";
   if (item.type === "cup") {
     return state.items.some(content => content.location.type === "container" && content.location.containerId === item.id)
       ? "filled-glass-set-down" : "empty-glass-set-down";
@@ -63,29 +62,63 @@ export function createRunAudio(effects: Effects) {
   const appliances = new Map<string, CookingState>();
   let previous: {
     seed: number; day: number; live: boolean; phase: RunState["phase"];
-    elapsed: number; misses: number; served: number; arrived: number; washing: boolean; carry: FurnitureCarry | null;
+    elapsed: number; misses: number; served: number; washing: boolean; carry: FurnitureCarry | null;
   } | undefined;
   let nextOutdoorSound = 0;
   let nextOutdoorCue = 0;
 
-  function walk(player: PlayerState, now: number): void {
-    const { x, y } = player.position;
-    const old = walks.get(player.id);
+  function walk(scope: string, { x, y }: Position, now: number, guest: boolean, ground?: ReturnType<typeof entranceFooting>): void {
+    const old = walks.get(scope);
     if (!old) {
-      walks.set(player.id, { x, y, distance: .16, step: walks.size, movedAt: now });
+      walks.set(scope, { x, y, distance: .16, step: walks.size, movedAt: now });
       return;
     }
     const delta = Math.hypot(x - old.x, y - old.y);
     old.x = x;
     old.y = y;
-    if (delta < .0001) return;
-    if (delta > .95 || now - old.movedAt > 200) old.distance = .16;
+    const stationary = delta < .0001;
+    if (delta > .95 || now - old.movedAt > 150) {
+      old.distance = .16;
+      effects.stopScope(scope);
+    }
+    if (stationary) return;
     old.movedAt = now;
     if (delta > .95) return;
     old.distance += delta;
     if (old.distance >= .54) {
       old.distance %= .54;
-      effects.footstep(old.step++);
+      effects.footstep(old.step++, scope, ground, guest);
+    }
+  }
+
+  function movementEffects(state: RunState, now: number, live: boolean): void {
+    const moving = new Set<string>();
+    if (live) {
+      for (const player of state.players) {
+        if (!player.isActive) continue;
+        const scope = "player-steps:" + player.id;
+        moving.add(scope);
+        walk(scope, player.position, now, false);
+      }
+      let entranceX: number | undefined;
+      const roadY = state.grid.height - .5 + ROAD_OFFSET_FROM_STALL;
+      for (const customer of state.customers) {
+        // The simulation may reposition waiting guests to compact the queue.
+        // Only route travel counts as a footstep, including when a guest leaves.
+        if ((customer.status !== "walking" && customer.status !== "leaving") || !customer.route.length) continue;
+        const scope = "customer-steps:" + customer.id;
+        moving.add(scope);
+        const { x, y } = customer.position;
+        const ground = y >= state.grid.height - .5
+          ? entranceFooting(x - (entranceX ??= entranceOf(state.grid).x), y - roadY)
+          : undefined;
+        walk(scope, customer.position, now, true, ground);
+      }
+    }
+    for (const scope of walks.keys()) {
+      if (moving.has(scope)) continue;
+      effects.stopScope(scope);
+      walks.delete(scope);
     }
   }
 
@@ -102,9 +135,9 @@ export function createRunAudio(effects: Effects) {
       } else if (here.type === "container" && (there?.type !== "container" || there.containerId !== here.containerId)) {
         cue = insertedSound(state, item);
       }
-      if (cue) effects.play(cue);
+      if (cue) effects.play(cue, { scope: "kitchen" });
       if (item.kind === "container" && old?.kind === "container" && (old.dirty || old.burnt) && !item.dirty && !item.burnt) {
-        effects.play("wash-complete", { gain: .7 });
+        effects.play("wash-complete", { gain: .7, scope: "kitchen" });
       }
     }
 
@@ -116,7 +149,7 @@ export function createRunAudio(effects: Effects) {
         const fromPot = location.type === "container" && location.containerId === player.heldItemId;
         return (fromHand || fromPot) && !state.items.some(current => current.id === item.id);
       });
-      if (removed) effects.play("trash-discard", { gain: .65 });
+      if (removed) effects.play("trash-discard", { gain: .65, scope: "kitchen" });
     }
   }
 
@@ -124,41 +157,34 @@ export function createRunAudio(effects: Effects) {
     for (const customer of state.customers) {
       const old = customers.get(customer.id);
       const mood = customerMood(customer, state.practice);
-      if (old && mood !== customerMood(old, state.practice)) {
-        if (mood === "angry") effects.play("customer-angry-steam", { gain: .49 });
-        if (mood === "impatient") effects.play("customer-impatient", { gain: .4 });
+      if (old && mood === "angry" && customerMood(old, state.practice) !== mood) {
+        effects.play("customer-angry-steam", { gain: .49, scope: "customers" });
       }
       if (customer.status === "ordering" && old?.status !== "ordering") {
-        effects.play("customer-sit", { gain: .4 });
-        effects.play("order-bubble", { gain: .65, delay: .1 });
+        effects.play("customer-sit", { gain: .4, clip: { offset: 2.03, duration: .5 }, scope: "customers" });
+        effects.play("order-bubble", { gain: .65, delay: .1, scope: "customers" });
       }
       if (old?.status === "ordering" && (customer.status === "served" || customer.status === "eating")) {
-        effects.play("order-served");
+        effects.play("order-served", { scope: "customers" });
       }
       if (old && isCustomerSeated(old) && customer.status === "leaving") {
-        effects.play("customer-stand", { gain: .42 });
-      }
-      if (old && customer.position.y >= state.grid.height - .5 &&
-        (customer.status === "walking" || customer.status === "leaving") &&
-        Math.hypot(customer.position.x - old.position.x, customer.position.y - old.position.y) > .005) {
-        const entranceX = entranceOf(state.grid).x;
-        const roadY = state.grid.height - .5 + ROAD_OFFSET_FROM_STALL;
-        const footing = entranceFooting(customer.position.x - entranceX, customer.position.y - roadY);
-        const oldFooting = entranceFooting(old.position.x - entranceX, old.position.y - roadY);
-        if (footing && footing !== oldFooting) {
-          effects.play(footing === "water" ? "puddle-step" : "footsteps-damp-earth", { gain: .38 });
-        }
+        effects.play("customer-stand", { gain: .42, scope: "customers" });
       }
       if (customer.status !== "eating") continue;
       const tea = customer.dish === "lal_cha" || customer.dish === "dudh_cha";
       const was = old?.status === "eating" ? CUSTOMER_MEAL_SECONDS - old.eatingTime : 0;
       const now = CUSTOMER_MEAL_SECONDS - customer.eatingTime;
-      if (tea && was < .34 && now >= .34) effects.play("group-glasses-pickup", { gain: .42 });
+      if (tea && ((was < .34 && now >= .34) || (was < 2.85 && now >= 2.85))) {
+        const paired = customer.partyId !== undefined && state.customers.some(other =>
+          other.id !== customer.id && other.partyId === customer.partyId && other.status === "eating" &&
+          (other.dish === "lal_cha" || other.dish === "dudh_cha"));
+        if (now < 2.85) effects.play(paired ? "group-glasses-pickup" : "tea-glass-pickup", { gain: .42, scope: "customers" });
+        else effects.play(paired ? "group-glasses-set-down" : "empty-glass-set-down", { gain: .5, scope: "customers" });
+      }
       if (was < 1 && now >= 1) {
         const cue = tea ? "tea-sip" : customer.dish === "singara" ? "singara-bite" : "butter-bun-bite";
-        effects.play(cue, { gain: .4 });
+        effects.play(cue, { gain: .4, scope: "customers" });
       }
-      if (tea && was < 2.85 && now >= 2.85) effects.play("group-glasses-set-down", { gain: .5 });
     }
   }
 
@@ -167,11 +193,11 @@ export function createRunAudio(effects: Effects) {
       const old = appliances.get(appliance.id);
       if (old === undefined || old === appliance.state) continue;
       const fryer = state.grid.objects[appliance.objectId]?.type === "fryer";
-      if (appliance.state === "preparing" && fryer) effects.play("singara-fold-and-press");
-      if (appliance.state === "cooking") effects.play(fryer ? "singara-into-oil" : "chula-ignite");
-      if (appliance.state === "ready") effects.play("tea-ready");
+      if (appliance.state === "preparing" && fryer) effects.play("singara-fold-and-press", { scope: "kitchen" });
+      if (appliance.state === "cooking") effects.play(fryer ? "singara-into-oil" : "chula-ignite", { scope: "kitchen" });
+      if (appliance.state === "ready") effects.play(fryer ? "menu-confirm" : "tea-ready", { scope: "kitchen" });
       if (appliance.state === "burning" || (appliance.state === "burnt" && old !== "burning")) {
-        effects.play("food-burning");
+        effects.play("food-burning", { scope: "kitchen" });
       }
     }
   }
@@ -183,46 +209,50 @@ export function createRunAudio(effects: Effects) {
     const washing = live && state.washing?.active === true;
     effects.setLoop("stall-quiet-loop", outdoors, "ambience", .52);
     effects.setLoop("banana-leaf-breeze-loop", outdoors, "ambience", .15);
-    effects.setLoop("stall-crowd-loop", live && serving && state.customers.length > 0, "ambience", .39);
+    effects.setLoop("stall-crowd-loop", live && serving && state.customers.some(isCustomerSeated), "ambience", .39);
     effects.setLoop("dishwashing-loop", washing, "effects", .42);
     const cooking = (type: "stove" | "fryer") => live && state.appliances.some(appliance =>
       appliance.state === "cooking" && state.grid.objects[appliance.objectId]?.type === type);
     effects.setLoop("tea-simmer-loop", cooking("stove"), "effects", .36);
     effects.setLoop("singara-frying-loop", cooking("fryer"), "effects", .42);
 
+    const before = previous;
+    const sameRun = before?.seed === state.seed && before.day === state.day;
+    movementEffects(state, now, live && sameRun && before.live);
+    if (!live || !sameRun) {
+      effects.stopScope("customers");
+      effects.stopScope("kitchen");
+      effects.stopScope("tap");
+    }
+    if (!outdoors) effects.stopScope("outdoors");
     if (!live) {
-      walks.clear();
       nextOutdoorSound = 0;
     } else if (nextOutdoorSound === 0) {
       nextOutdoorSound = now + 9000;
     } else if (now >= nextOutdoorSound) {
-      effects.play(outdoorDetails[nextOutdoorCue++ % outdoorDetails.length]!, { bus: "ambience", gain: .30 });
+      effects.play(outdoorDetails[nextOutdoorCue++ % outdoorDetails.length]!, { bus: "ambience", gain: .30, scope: "outdoors" });
       nextOutdoorSound = now + 17000 + Math.random() * 7500;
     }
 
-    const before = previous;
-    if (before?.seed === state.seed && before.day === state.day && before.live &&
+    if (sameRun && before.live &&
         (live || state.phase === "game_over" || state.phase === "shop" || state.phase === "chapter_complete")) {
       if (live) {
-        for (const player of state.players) {
-          if (player.isActive) walk(player, now);
-          else walks.delete(player.id);
-        }
         itemEffects(state);
         applianceEffects(state);
         customerEffects(state);
-        if (washing !== before.washing) effects.play(washing ? "sink-tap-on" : "sink-tap-off", { gain: .48 });
+        if (washing !== before.washing) {
+          effects.stopScope("tap");
+          if (washing) effects.play("sink-tap-on", { gain: .48, scope: "tap" });
+          else effects.play("sink-tap-off", { gain: .48, scope: "tap", clip: { offset: .42, duration: .38 } });
+        }
         if (carry?.object.id !== before.carry?.object.id) {
           if (carry && before.carry) effects.play("furniture-swap");
           else if (carry) effects.play(carry.object.type === "stool" ? "mora-stool-move" : "furniture-lift");
           else if (before.carry) effects.play(furnitureSound(before.carry.object));
         }
       }
-      if (state.arrived > before.arrived) {
-        effects.play(state.arrived - before.arrived > 1 ? "customer-arrival-group" : "customer-arrival-solo", { gain: .63 });
-      }
       if (state.served > before.served) effects.play("customer-payment", { gain: .67 });
-      if (state.misses > before.misses) effects.play("group-walkout", { gain: .58 });
+      if (state.misses > before.misses) effects.play("action-blocked", { gain: .58 });
       if (serving && before.phase === "preparation") effects.play("service-open-bell");
       if (before.phase === "service") {
         const limit = serviceLimit(state.day);
@@ -232,8 +262,6 @@ export function createRunAudio(effects: Effects) {
           effects.play("service-time-warning", { gain: .7 });
         }
       }
-    } else if (live) {
-      walks.clear();
     }
 
     items.clear();
@@ -243,7 +271,7 @@ export function createRunAudio(effects: Effects) {
     for (const customer of state.customers) customers.set(customer.id, { ...customer, position: { ...customer.position } });
     for (const appliance of state.appliances) appliances.set(appliance.id, appliance.state);
     previous = { seed: state.seed, day: state.day, live, phase: state.phase,
-      elapsed: state.elapsed, misses: state.misses, served: state.served, arrived: state.arrived, washing, carry };
+      elapsed: state.elapsed, misses: state.misses, served: state.served, washing, carry };
   }
 
   return { sync };
