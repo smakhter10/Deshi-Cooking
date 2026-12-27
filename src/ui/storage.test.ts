@@ -22,7 +22,7 @@ describe("language settings", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     values.set("deshi-tong.settings", JSON.stringify({ volume: 30 }));
     const settings = loadSettings();
-    expect(settings).toMatchObject({ language: "en", volume: 30 });
+    expect(settings).toMatchObject({ language: "en", volume: 30, ambienceVolume: 35 });
     const state = newDemo(1, false, false);
     const player = state.players[0]!;
     player.position = { x: 1, y: 2 };
@@ -31,6 +31,7 @@ describe("language settings", () => {
     expect(playerHud(state, player, 0, config).actions).toContainEqual({ key: "F", label: "Pick up Water" });
 
     settings.language = "bn";
+    settings.ambienceVolume = 18;
     writeStorage("deshi-tong.settings", settings);
     expect(loadSettings()).toEqual(settings);
     expect(playerHud(state, player, 0, config).actions).toContainEqual({ key: "F", label: "পানি তুলে নিন" });

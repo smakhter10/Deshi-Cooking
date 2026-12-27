@@ -52,6 +52,7 @@ export function packedEarthTexture(width: number, depth: number, entranceX: numb
 
 export const MUD_PATCH_WIDTH = 3.7;
 export const MUD_PATCH_DEPTH = 1.55;
+export const ROAD_OFFSET_FROM_STALL = 1.15;
 
 // The water sits in two separate low spots. The wider mud marks overlap the rims.
 const puddles = [
@@ -63,6 +64,17 @@ const mudPatches = [
   { x: 0.66, z: -0.12, width: 0.74, depth: 0.38 },
   { x: 1.28, z: 0.35, width: 0.32, depth: 0.20 },
 ];
+
+/** Positions relative to the muddy entrance plane, shared by the view and footstep cues. */
+export function entranceFooting(x: number, z: number): "water" | "mud" | undefined {
+  for (const puddle of puddles) {
+    const u = (x - puddle.x + (z - puddle.z) * puddle.angle) / puddle.width;
+    const v = (z - puddle.z - (x - puddle.x) * puddle.angle) / puddle.depth;
+    if (u * u + v * v < .88) return "water";
+  }
+  if (mudPatches.some(patch => Math.hypot((x - patch.x) / patch.width, (z - patch.z) / patch.depth) < .96)) return "mud";
+  return undefined;
+}
 
 export function muddyEntranceTexture(): THREE.DataTexture {
   return groundTexture(MUD_PATCH_WIDTH, MUD_PATCH_DEPTH, (pixels, offset, x, z) => {

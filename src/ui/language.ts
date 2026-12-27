@@ -32,6 +32,7 @@ const bangla: Readonly<Record<string, string>> = {
   "Language": "ভাষা",
   "Audio & display": "শব্দ ও পর্দা",
   "Sound effects": "খেলার শব্দ",
+  "Ambience": "পরিবেশের শব্দ",
   "Graphics": "গ্রাফিক্স",
   "High": "উচ্চ",
   "Low": "কম",

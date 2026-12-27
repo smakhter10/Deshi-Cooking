@@ -9,6 +9,7 @@ import { createTranslator, displayNumber, type Language } from "./language";
 export interface Settings {
   language: Language;
   volume: number;
+  ambienceVolume: number;
   relaxed: boolean;
   quality: "high" | "low";
   motion: boolean;
@@ -40,6 +41,7 @@ export interface UiActions {
   copyInvite(): void;
   screen(screen: Screen): void;
   back(): void;
+  menuSound(kind: "confirm" | "back" | "focus" | "adjust"): void;
   service(): void;
   nextDay(): void;
   purchase(id: UpgradeId): boolean;
@@ -163,6 +165,10 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("button") : null;
     if (!button || button.disabled) return;
     const data = button.dataset;
+    if (data.control === undefined && data.open === undefined && data.enterChapter === undefined &&
+        data.next === undefined && data.buy === undefined && data.modifier === undefined) {
+      actions.menuSound(data.back !== undefined ? "back" : "confirm");
+    }
     if (data.start) actions.start(data.start === "coop");
     if (data.enterChapter !== undefined) actions.enterChapter();
     if (data.retry !== undefined) actions.retry();
@@ -205,15 +211,26 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (input instanceof HTMLSelectElement && input.name === "quality") actions.setting("quality", input.value === "low" ? "low" : "high");
     if (input instanceof HTMLSelectElement && input.name === "uniform") actions.setting("uniform", input.value === "indigo" ? "indigo" : "classic");
     if (!(input instanceof HTMLInputElement)) return;
-    if (input.name === "volume") {
-      actions.setting("volume", Number(input.value));
-      get(dialog, "output").textContent = number(Number(input.value)) + "%";
+    if (input.name === "volume" || input.name === "ambienceVolume") {
+      const value = Number(input.value);
+      actions.setting(input.name, value);
+      get(dialog, `output[for="${input.id}"]`).textContent = number(value) + "%";
     }
     if (input.name === "motion" || input.name === "relaxed") actions.setting(input.name, input.checked);
   };
 
+  const onChange = (event: Event) => {
+    if (event.target instanceof HTMLElement && event.target.matches(".setting :is(input, select)")) actions.menuSound("adjust");
+  };
+  const onFocus = (event: FocusEvent) => {
+    if (event.target instanceof HTMLElement && event.target.matches("button:focus-visible:not([data-control])")) {
+      actions.menuSound("focus");
+    }
+  };
   root.addEventListener("click", onClick);
   root.addEventListener("input", onInput);
+  root.addEventListener("change", onChange);
+  root.addEventListener("focusin", onFocus);
   const touchBindings: (() => void)[] = [];
   for (const button of root.querySelectorAll<HTMLButtonElement>("[data-control]")) {
     const code = button.dataset.control;
@@ -388,6 +405,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         </select></label>`,
         `<div class="settings-groups"><fieldset class="setting-group"><legend>${t("Audio & display")}</legend>`,
         `<div class="setting"><label for="sound-volume">${t("Sound effects")}</label><input id="sound-volume" name="volume" type="range" min="0" max="100" value="${settings.volume}"><output for="sound-volume">${number(settings.volume)}%</output></div>`,
+        `<div class="setting"><label for="ambience-volume">${t("Ambience")}</label><input id="ambience-volume" name="ambienceVolume" type="range" min="0" max="100" value="${settings.ambienceVolume}"><output for="ambience-volume">${number(settings.ambienceVolume)}%</output></div>`,
         `<label class="setting">${t("Graphics")} <select name="quality">
           <option value="high"${settings.quality === "high" ? " selected" : ""}>${t("High")}</option>
           <option value="low"${settings.quality === "low" ? " selected" : ""}>${t("Low")}</option>
@@ -638,6 +656,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
       touchBindings.forEach(dispose => dispose());
       root.removeEventListener("click", onClick);
       root.removeEventListener("input", onInput);
+      root.removeEventListener("change", onChange);
+      root.removeEventListener("focusin", onFocus);
       root.removeEventListener("keydown", trapFocus);
       root.replaceChildren();
     },

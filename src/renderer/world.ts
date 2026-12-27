@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { gridToWorld, TILE_SIZE } from "../core/coords";
 import type { GridState } from "../core/types";
-import { MUD_PATCH_DEPTH, MUD_PATCH_WIDTH, muddyEntranceTexture, packedEarthTexture } from "./groundArt";
+import { MUD_PATCH_DEPTH, MUD_PATCH_WIDTH, ROAD_OFFSET_FROM_STALL, muddyEntranceTexture, packedEarthTexture } from "./groundArt";
 import { box, cylinder, disposeGeometries, lambert, sphere } from "./meshKit";
 import { PALETTE } from "./palette";
 import { batchStaticMeshes } from "./staticMeshes";
@@ -45,7 +45,7 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
   ground.receiveShadow = true;
   group.add(ground);
 
-  const roadCenterZ = halfDepth + 1.15;
+  const roadCenterZ = halfDepth + ROAD_OFFSET_FROM_STALL;
   group.add(box(20, 0.05, 1.8, PALETTE.road, { position: [0, GROUND_Y + 0.025, roadCenterZ], castShadow: false }));
   group.add(box(20, 0.065, 0.12, PALETTE.roadEdge, { position: [0, GROUND_Y + 0.032, roadCenterZ - 0.86], castShadow: false }));
   group.add(box(20, 0.065, 0.12, PALETTE.roadEdge, { position: [0, GROUND_Y + 0.032, roadCenterZ + 0.86], castShadow: false }));

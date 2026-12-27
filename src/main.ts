@@ -33,6 +33,7 @@ import { CHAPTER_INTRO_IMAGE, createDemoUi, type Screen, type Settings } from ".
 import { createTranslator } from "./ui/language";
 import type { MessageValues } from "./core/message";
 import { createEffects } from "./ui/effects";
+import { createRunAudio } from "./ui/runAudio";
 import { cookingLabel, playerHud } from "./ui/gameHud";
 import { clearCheckpoint, loadRecords, loadSettings, writeStorage } from "./ui/storage";
 
@@ -78,7 +79,8 @@ async function bootstrap(): Promise<() => void> {
   const [stallAssets, guestModels, ratanModel, miliModel] = await Promise.all(startupTasks);
   const stage = createStage(canvas);
   const labels = createBoardIndicators(element("#labels"), canvas, stage.camera, () => settings.language);
-  const effects = createEffects();
+  const effects = createEffects(settings.volume, settings.ambienceVolume);
+  const runAudio = createRunAudio(effects);
   const input = new InputManager(window);
   clearCheckpoint();
   let state = newDemo(1, false, settings.relaxed);
@@ -103,10 +105,18 @@ async function bootstrap(): Promise<() => void> {
   let remoteRevision = -1;
   let lastOnlineInput = 0;
   let lastRemoteFrame = 0;
+  let lobbyPlayers = 0;
   const events: GameEvent[] = [];
   const notices: RunEvent[] = [];
   const online = createOnline(settings.uniform, {
-    changed: () => { if (screen === "lobby") ui.renderModal(state); },
+    changed: () => {
+      if (screen !== "lobby") return;
+      const players = online.roster.length;
+      if (players > lobbyPlayers && players > 1) effects.play("online-player-joined");
+      else if (players < lobbyPlayers && players > 0) effects.play("online-player-disconnected");
+      lobbyPlayers = players;
+      ui.renderModal(state);
+    },
     frame: receiveFrame,
     ended(message) {
       show("title");
@@ -234,6 +244,26 @@ async function bootstrap(): Promise<() => void> {
 
   function show(next: Screen): void {
     const enteringFromIntro = screen === "intro" && next === "game";
+    if (next !== screen) {
+      if (next === "intro") {
+        effects.preload(["footsteps-packed-earth", "game-over-newspaper", "ingredient-bin", "tea-glass-pickup",
+          "chula-ignite", "dishwashing-loop", "tea-simmer-loop", "service-open-bell", "order-bubble"]);
+        effects.play("chapter-plaque", { gain: .72 });
+        effects.play("chapter-letter-pop", { delay: .24, gain: .42 });
+        effects.play("chapter-letter-pop", { delay: .58, gain: .36 });
+      } else if (next === "shop") {
+        effects.play("closing-ledger-open");
+        effects.play("daily-cash-tally", { delay: .26, gain: .64 });
+        if (state.shiftBonus > 0) effects.play("daily-speed-bonus", { delay: .88, gain: .68 });
+      } else if (next === "results") {
+        if (state.phase === "game_over") effects.play("game-over-newspaper", { delay: .17, gain: 1 });
+        else {
+          effects.play("closing-ledger-open");
+          effects.play("daily-speed-bonus", { delay: .26 });
+        }
+      }
+      if (next === "lobby") lobbyPlayers = online.roster.length;
+    }
     if (next === "title") {
       online.stop();
       remoteRevision = -1;
@@ -304,6 +334,7 @@ async function bootstrap(): Promise<() => void> {
 
   function enterChapter(): void {
     if (screen !== "intro" || (online.launched && !online.hosting)) return;
+    effects.play("menu-confirm");
     notify("Pick up water and tea leaves from the pictured bins.");
     show("game");
   }
@@ -314,7 +345,6 @@ async function bootstrap(): Promise<() => void> {
     if (!startService(state, CONFIG)) return;
     arranging = false;
     carry = null;
-    effects.play("click", settings.volume);
     notify("Service started · watch for the first order");
   }
 
@@ -334,10 +364,7 @@ async function bootstrap(): Promise<() => void> {
       sceneDirty = true;
     }
     if (key === "motion") app.dataset.motion = String(settings.motion);
-    if (key === "volume") {
-      effects.unlock();
-      effects.play("click", settings.volume);
-    }
+    if (key === "volume" || key === "ambienceVolume") effects.setVolumes(settings.volume, settings.ambienceVolume);
   }
 
   function layout(): void {
@@ -372,27 +399,39 @@ async function bootstrap(): Promise<() => void> {
       else show(next);
     },
     back, service, layout, setting: setSetting,
+    menuSound(kind) {
+      effects.play(kind === "adjust" ? "settings-detent" : "menu-" + kind, { gain: kind === "focus" ? .45 : .7 });
+    },
     nextDay() {
       if (online.launched && !online.hosting) return;
       if (!nextDay(state, CONFIG)) return;
+      effects.play("next-day-page-turn");
       disposeViews();
       views = createViews();
       const newDish = CONFIG.recipes.find(recipe => recipe.unlockDay === state.day);
-      if (newDish) notify("{item} added to the kitchen menu", { item: t(newDish.name) });
+      if (newDish) {
+        effects.play("recipe-unlock", { delay: .24 });
+        notify("{item} added to the kitchen menu", { item: t(newDish.name) });
+      }
       else notify("Day {day} · The stall is clean and restocked", { day: state.day });
       show("game");
     },
     purchase(id) {
-      if (!buyUpgrade(state, runConfig, id)) return false;
+      if (!buyUpgrade(state, runConfig, id)) {
+        effects.play("purchase-declined");
+        return false;
+      }
       disposeViews();
       views = createViews();
       sceneDirty = true;
-      effects.play("paid", settings.volume);
+      effects.play("upgrade-purchase");
       return true;
     },
     modifier(slot) {
       if (online.launched && !online.hosting) return;
-      choosePowerUp(state, slot);
+      if (!choosePowerUp(state, slot)) return;
+      effects.play("power-card-pick");
+      effects.play("power-card-reveal", { delay: .16 });
       ui.renderModal(state);
     },
     fullscreen() {
@@ -413,6 +452,9 @@ async function bootstrap(): Promise<() => void> {
       return;
     }
     if (event.code === "Escape") {
+      if (screen === "game" || screen === "pause" || screen === "settings" || screen === "guide" || screen === "upgrades") {
+        effects.play("menu-back");
+      }
       if (screen === "game" && arranging) layout();
       else if (screen === "game") show("pause");
       else back();
@@ -458,6 +500,7 @@ async function bootstrap(): Promise<() => void> {
       if (carry) {
         const next = placeFurniture(state, carry, facedTile(state.grid, player));
         if (next === undefined) {
+          effects.play("action-blocked");
           notify("Choose a green spot that keeps the stall accessible.");
           continue;
         }
@@ -468,6 +511,7 @@ async function bootstrap(): Promise<() => void> {
         continue;
       }
       if (player.heldItemId) {
+        effects.play("action-blocked");
         notify("Put down your item before arranging furniture.");
         continue;
       }
@@ -559,13 +603,9 @@ async function bootstrap(): Promise<() => void> {
       updateRun(state, inputs, FIXED_DT, runConfig, events, notices, arranging);
       if (arranging) arrangeInputs(inputs);
       for (const event of events) {
-        if (event.type === "DISH_CREATED") effects.play("ready", settings.volume);
         if (event.type === "ITEM_BURNED") notify("Batch burnt · lift the pot and rinse it at the sink");
       }
-      for (const event of notices) {
-        notify(event.text);
-        if (event.type === "served" || event.type === "paid" || event.type === "wash" || event.type === "missed") effects.play(event.type, settings.volume);
-      }
+      for (const event of notices) notify(event.text);
       accumulator -= FIXED_DT;
       if (oldPhase !== state.phase && state.phase === "shop") {
         record();
@@ -575,6 +615,8 @@ async function bootstrap(): Promise<() => void> {
         show("results");
       }
     }
+    const atStall = screen === "intro" || (!titleContext && ["pause", "settings", "guide", "upgrades"].includes(screen));
+    runAudio.sync(state, carry, screen === "game" ? "live" : atStall ? "stall" : "silent", now);
     const ratio = visitor ? Math.min(1, (now - lastRemoteFrame) / 66) : Math.min(1, accumulator / FIXED_DT);
     for (const [index, player] of state.players.entries()) {
       views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, screen === "game" ? dt : 0, settings.motion);
