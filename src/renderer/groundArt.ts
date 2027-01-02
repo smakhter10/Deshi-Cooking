@@ -29,25 +29,49 @@ function groundTexture(
   return texture;
 }
 
+export type FloorContact = { x: number; z: number; width: number; depth: number; strength: number };
+
 /** Dry, swept earth, with lighter wear along the entrance and between the work areas. */
-export function packedEarthTexture(width: number, depth: number, entranceX: number): THREE.DataTexture {
-  return groundTexture(width, depth, (pixels, offset, x, z) => {
+export function packedEarthTexture(width: number, depth: number, entranceX: number, contacts: readonly FloorContact[]): THREE.DataTexture {
+  const texture = groundTexture(width, depth, (pixels, offset, x, z) => {
     const aisle = (x - entranceX - 0.23 * Math.sin(z)) / 0.60;
     const doorwayWear = Math.exp(-aisle * aisle) * smoothstep(z, -depth * 0.35, -depth * 0.10);
     const crossAisle = (z - depth * 0.10 + 0.24 * Math.cos(x * 0.74)) / 0.60;
     const crossWear = Math.exp(-crossAisle * crossAisle)
       * (1 - smoothstep(Math.abs(x), width * 0.26, width * 0.44));
-    const wear = Math.max(doorwayWear, crossWear);
     const broad = soilNoise.noise(x * 0.57, z * 0.57, 0.37);
+    const wear = Math.max(doorwayWear, crossWear) * (0.85 + .28 * broad);
+    const edges = smoothstep(Math.max(Math.abs(x) / width, Math.abs(z) / depth), .30, .48);
     const flecks = soilNoise.noise(x * 13.8, z * 13.8, 2.61);
     const grain = soilNoise.noise(x * 29.5, z * 29.5, 5.13);
-    const tone = broad * 20 + grain * 9 + flecks * (13 - 5 * wear) + 11 * wear;
+    const tone = broad * 20 + grain * 8 + flecks * (13 - 8 * wear) + 19 * wear - 10 * edges;
 
     pixels[offset] = 190 + tone;
     pixels[offset + 1] = 157 + tone + broad * 3;
     pixels[offset + 2] = 116 + tone + broad * 4;
     pixels[offset + 3] = 255;
   });
+  // Stamp soft contact shadows into the dirt so they stay visible on Low graphics.
+  // Only rasterize each footprint's local rectangle. No extra meshes or draw calls.
+  const { data, width: columns, height: rows } = texture.image;
+  if (!data) return texture;
+  for (const contact of contacts) {
+    const column = (contact.x / width + .5) * columns;
+    const row = (.5 - contact.z / depth) * rows;
+    const radiusX = contact.width / width * columns;
+    const radiusZ = contact.depth / depth * rows;
+    for (let y = Math.max(0, Math.floor(row - radiusZ)); y < Math.min(rows, Math.ceil(row + radiusZ)); y++) {
+      for (let x = Math.max(0, Math.floor(column - radiusX)); x < Math.min(columns, Math.ceil(column + radiusX)); x++) {
+        const distance = Math.hypot((x + .5 - column) / radiusX, (y + .5 - row) / radiusZ);
+        const shade = 1 - contact.strength * (1 - smoothstep(distance, .22, 1));
+        const offset = (y * columns + x) * 4;
+        data[offset] = Math.round(data[offset]! * shade);
+        data[offset + 1] = Math.round(data[offset + 1]! * shade);
+        data[offset + 2] = Math.round(data[offset + 2]! * shade);
+      }
+    }
+  }
+  return texture;
 }
 
 export const MUD_PATCH_WIDTH = 3.7;

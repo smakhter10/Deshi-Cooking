@@ -16,12 +16,42 @@ const models: Readonly<Record<string, string>> = {
   table: "DiningTable",
 };
 
+const stationFinishes: Record<string, { roughness: number; color?: number; metalness?: number }> = {
+  "Pale blue sink porcelain": { roughness: .31, color: 0xc6e7df },
+  "Pale ivory sink rim": { roughness: .35, color: 0xe0eee3 },
+  "Glazed aqua basin": { roughness: .28, color: 0x83bbc0 },
+  "Satin blue-gray faucet": { roughness: .42, color: 0x738e93, metalness: .30 },
+  "Terracotta worktop": { roughness: .88, color: 0x974c32 },
+  "Ivory burner enamel": { roughness: .53, color: 0xccd3c0 },
+  "Dark cast iron": { roughness: .94, color: 0x403733, metalness: .08 },
+  "Old zinc": { roughness: .59 },
+};
+
 export async function loadStallAssets() {
   const file = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + "assets/models/tea-stall.glb");
   const templates = new Map(file.scene.children.map(model => [model.name, model]));
   for (const name of new Set([...Object.values(models), "RedStool", "BlueStool"])) {
     if (!templates.has(name)) throw new Error("Missing stall model " + name);
   }
+  file.scene.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+      const finish = stationFinishes[material.name];
+      if (!finish) continue;
+      material.roughness = finish.roughness;
+      if (finish.color !== undefined) material.color.setHex(finish.color);
+      if (finish.metalness !== undefined) material.metalness = finish.metalness;
+    }
+  });
+  templates.get("Worktop")?.traverse(node => {
+    if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial) ||
+      node.material.name !== "Mango wood grain") return;
+    const surface = node.material.clone();
+    surface.color.setHex(0xd3c5a5);
+    surface.roughness = .94;
+    node.material = surface;
+  });
 
   function createProp(object: GridObject): THREE.Group | null {
     const model = object.type === "stool"

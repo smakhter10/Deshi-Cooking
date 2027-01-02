@@ -58,7 +58,16 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
     }),
   );
 
-  const earth = packedEarthTexture(halfWidth * 2, halfDepth * 2, entranceWorld?.x ?? 0);
+  const fixtures = Object.values(grid.objects).map(object => ({
+    object,
+    center: gridToWorld({ x: object.position.x + (object.width - 1) / 2, y: object.position.y + (object.height - 1) / 2 }, grid),
+  }));
+  const earth = packedEarthTexture(halfWidth * 2, halfDepth * 2, entranceWorld?.x ?? 0, fixtures.map(({ object, center }) => ({
+    x: center.x, z: center.z,
+    width: object.width * (object.type === "stool" ? .48 : .68),
+    depth: object.height * (object.type === "stool" ? .46 : .63),
+    strength: object.type === "table" || object.type === "stool" ? .16 : .24,
+  })));
   const earthMaterial = new THREE.MeshLambertMaterial({ map: earth });
   ownedTextures.push(earth);
   ownedMaterials.push(earthMaterial);
@@ -111,17 +120,9 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
   }
 
   // --- Appliances, furniture and other objects read straight from grid occupancy. ---
-  for (const object of Object.values(grid.objects)) {
+  for (const { object, center } of fixtures) {
     const prop = assets.createProp(object);
     if (!prop) continue;
-    // Multi-tile objects are centred on their whole footprint.
-    const center = gridToWorld(
-      {
-        x: object.position.x + (object.width - 1) / 2,
-        y: object.position.y + (object.height - 1) / 2,
-      },
-      grid,
-    );
     prop.position.set(center.x, 0, center.z);
     prop.name = object.id;
     group.add(prop);

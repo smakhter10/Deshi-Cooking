@@ -11,6 +11,7 @@ export interface Settings {
   volume: number;
   ambienceVolume: number;
   musicVolume: number;
+  teaGuideSeen: boolean;
   relaxed: boolean;
   quality: "high" | "low";
   motion: boolean;
@@ -49,6 +50,7 @@ export interface UiActions {
   modifier(slot: number): void;
   setting<K extends keyof Settings>(key: K, value: Settings[K]): void;
   layout(): void;
+  dismissTeaGuide(): void;
   fullscreen(): void;
   control(code: string, down: boolean): void;
   move(x: number, y: number): void;
@@ -128,6 +130,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     '<aside class="orders" aria-labelledby="order-heading" hidden><h2 id="order-heading" data-copy="Orders"></h2><div class="panel-body" data-orders></div></aside>',
     '<details class="recipe-panel" open><summary data-copy="Recipes"></summary><div class="panel-body" data-recipes></div></details>',
     '<div class="play-dock"><p class="notice" data-notice role="status" hidden></p>',
+    '<div class="tea-guide" hidden><p data-tea-hint role="status"></p><button type="button" data-dismiss-tea-guide data-copy="Skip guide"></button></div>',
     '<div class="dock-meta"><p class="station-state" data-cooking hidden></p><div class="phase-controls" data-phase hidden></div></div>',
     '<div class="hands" data-hands></div></div>',
     '<div class="touch"><div class="touch-stick" role="group" data-copy-label="Movement stick"><span aria-hidden="true"></span></div>',
@@ -146,6 +149,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   const scrim = get(root, ".scrim");
   const dialog = get(root, ".dialog");
   const status = get(root, "[data-notice]");
+  const teaGuide = get(root, ".tea-guide");
+  const teaHint = get(teaGuide, "[data-tea-hint]");
   const stats = get(root, "[data-stats]");
   const orderPanel = get(root, ".orders");
   const orders = get(orderPanel, "[data-orders]");
@@ -194,6 +199,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (data.join !== undefined) void actions.online.join(dialog.querySelector<HTMLInputElement>("[name=room]")?.value ?? "");
     if (data.modifier !== undefined) actions.modifier(Number(data.modifier));
     if (data.layout !== undefined) actions.layout();
+    if (data.dismissTeaGuide !== undefined) actions.dismissTeaGuide();
     if (data.fullscreen !== undefined) actions.fullscreen();
   };
 
@@ -701,6 +707,10 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     message(message: string): void {
       if (status.textContent !== message) status.textContent = message;
       status.hidden = message.length === 0;
+    },
+    teaHint(message: string): void {
+      if (teaHint.textContent !== message) teaHint.textContent = message;
+      teaGuide.hidden = message.length === 0;
     },
     dispose(): void {
       touchBindings.forEach(dispose => dispose());

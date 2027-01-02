@@ -347,6 +347,18 @@ kbd {
 }
 .dock-meta { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; max-width: 100%; }
 .dock-meta:has(> [hidden] + [hidden]) { display: none; }
+.tea-guide {
+  display: flex; align-items: center; gap: 8px; max-width: min(480px, 100%);
+  background: #f8e8bd; color: #1d4034; border: 1px solid #a47943;
+  border-left: 4px solid #b66f34; border-radius: 5px; padding: 4px 6px 4px 9px;
+  font-size: 13px; line-height: 1.28; box-shadow: var(--shadow);
+}
+.tea-guide p { margin: 0; overflow-wrap: anywhere; }
+.tea-guide button {
+  flex: none; min-height: 36px; padding: 5px 8px; color: #6e3c23;
+  background: #ffefca; border: 1px solid #c7a473; border-radius: 4px; font: inherit; font-weight: 700;
+}
+.tea-guide button:hover { background: #f2d9a4; }
 .phase-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .phase-controls button { white-space: nowrap; }
 .phase-controls .secondary, .notice, .station-state { box-shadow: var(--shadow); }
@@ -880,6 +892,7 @@ kbd {
   .play-dock { bottom: calc(max(var(--gutter), env(safe-area-inset-bottom)) + 102px); }
   .play-view kbd, .chapter-intro kbd { display: none; }
   .ingredient-icons img { width: 22px; height: 22px; }
+  .tea-guide button { min-height: 44px; }
 }
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
   .touch { --stick-size: 74px; }
@@ -893,6 +906,12 @@ kbd {
   .play-dock .phase-controls button { width: 100%; white-space: normal; }
   .orders, .recipe-panel { width: min(170px, 22vw); }
   .orders .panel-body, .recipe-panel .panel-body { max-height: 27dvh; overflow: auto; }
+  .play-view:has(.tea-guide:not([hidden])) .orders .panel-body { max-height: 17dvh; }
+  .tea-guide {
+    position: fixed; left: max(var(--gutter), env(safe-area-inset-left));
+    bottom: calc(max(var(--gutter), env(safe-area-inset-bottom)) + 82px);
+    width: min(174px, 22vw); display: grid; justify-items: start; gap: 2px;
+  }
 }
 
 @media (max-aspect-ratio: 3/2) {

@@ -37,7 +37,7 @@ import { createTranslator } from "./ui/language";
 import type { MessageValues } from "./core/message";
 import { createEffects } from "./ui/effects";
 import { createRunAudio } from "./ui/runAudio";
-import { cookingLabel, playerHud } from "./ui/gameHud";
+import { cookingLabel, firstTeaHint, playerHud } from "./ui/gameHud";
 import { clearCheckpoint, loadRecords, loadSettings, writeStorage } from "./ui/storage";
 
 const FIXED_DT = 1 / 60;
@@ -250,21 +250,19 @@ async function bootstrap(): Promise<() => void> {
     if (next !== screen) {
       effects.stopScope("screen");
       if (next === "intro") {
-        effects.preload(["footsteps-packed-earth", "game-over-newspaper", "ingredient-bin", "tea-glass-pickup",
-          "chula-ignite", "dishwashing-loop", "tea-simmer-loop", "service-open-bell", "order-bubble",
-          "music/stall-preparation", "music/customer-service", "music/final-stretch",
-          "music/closing-time-ledger", "music/game-over-newspaper", "music/chapter-complete"]);
+        effects.preload(["footsteps-packed-earth", "ingredient-bin", "tea-glass-pickup",
+          "chula-ignite", "dishwashing-loop", "tea-simmer-loop", "service-open-bell", "order-bubble", "music/stall-preparation"]);
         effects.play("chapter-plaque", { gain: .72, scope: "screen" });
         effects.play("chapter-letter-pop", { delay: .24, gain: .42, scope: "screen" });
         effects.play("chapter-letter-pop", { delay: .58, gain: .36, scope: "screen" });
       } else if (next === "shop") {
-        effects.play("music/closing-time-ledger", { bus: "music", gain: .45, scope: "screen" });
+        effects.play("music/closing-time-ledger", { bus: "music", gain: .45, scope: "screen", maxLatency: 1800 });
         effects.play("closing-ledger-open", { scope: "screen" });
         effects.play("daily-cash-tally", { delay: .26, gain: .64, scope: "screen" });
         if (state.shiftBonus > 0) effects.play("daily-speed-bonus", { delay: .88, gain: .68, scope: "screen" });
       } else if (next === "results") {
         const cue = state.phase === "game_over" ? "music/game-over-newspaper" : "music/chapter-complete";
-        effects.play(cue, { bus: "music", gain: .45, scope: "screen" });
+        effects.play(cue, { bus: "music", gain: .45, scope: "screen", maxLatency: 1800 });
         if (state.phase === "game_over") effects.play("game-over-newspaper", { delay: .17, gain: 1, scope: "screen" });
         else {
           effects.play("closing-ledger-open", { scope: "screen" });
@@ -290,6 +288,7 @@ async function bootstrap(): Promise<() => void> {
     if (next === "title" || next === "lobby") titleContext = true;
     if (next === "intro" || next === "game" || next === "shop" || next === "upgrades" || next === "results" || next === "pause") titleContext = false;
     screen = next;
+    if (next === "game" && state.phase === "preparation") effects.preload(["music/customer-service"]);
     input.active = screen === "game";
     input.clear();
     for (const player of state.players) delete player.velocity;
@@ -343,7 +342,7 @@ async function bootstrap(): Promise<() => void> {
   function enterChapter(): void {
     if (screen !== "intro" || (online.launched && !online.hosting)) return;
     effects.play("menu-confirm");
-    notify("Pick up water and tea leaves from the pictured bins.");
+    if (settings.teaGuideSeen) notify("Pick up water and tea leaves from the pictured bins.");
     show("game");
   }
 
@@ -355,6 +354,8 @@ async function bootstrap(): Promise<() => void> {
       if (seats !== undefined) notify("Set up one clear table with {seats} reachable seats before opening.", { seats });
       return;
     }
+    effects.preload(["music/final-stretch", "music/closing-time-ledger", "music/game-over-newspaper", "game-over-newspaper"]);
+    if (state.day === 10) effects.preload(["music/chapter-complete"]);
     arranging = false;
     carry = null;
     notify("Service started · watch for the first order");
@@ -379,6 +380,11 @@ async function bootstrap(): Promise<() => void> {
     if (key === "volume" || key === "ambienceVolume" || key === "musicVolume") {
       effects.setVolumes(settings.volume, settings.ambienceVolume, settings.musicVolume);
     }
+  }
+
+  function dismissTeaGuide(): void {
+    if (!settings.teaGuideSeen) setSetting("teaGuideSeen", true);
+    ui.teaHint("");
   }
 
   function layout(): void {
@@ -412,7 +418,7 @@ async function bootstrap(): Promise<() => void> {
       if (next === "game") resume();
       else show(next);
     },
-    back, service, layout, setting: setSetting,
+    back, service, layout, dismissTeaGuide, setting: setSetting,
     menuSound(kind) {
       effects.play(kind === "adjust" ? "settings-detent" : "menu-" + kind, { gain: kind === "focus" ? .45 : .7 });
     },
@@ -591,6 +597,10 @@ async function bootstrap(): Promise<() => void> {
       return [{ ...hand, actions: [{ key: pick, label: t(carry ? "Teammate is arranging" : "Lift furniture") }] }];
     });
     ui.updateHud(state, hands, cookingLabel(state, runConfig), arranging);
+    const servedFirstOrder = state.served > 0 || state.customers.some(customer => customer.status === "served" || customer.status === "eating");
+    if (!settings.teaGuideSeen && state.day === 1 && servedFirstOrder) dismissTeaGuide();
+    const showGuide = !settings.teaGuideSeen && state.day === 1 && !arranging && !state.practice;
+    ui.teaHint(showGuide ? firstTeaHint(state, runConfig) : "");
     ui.message(now < noticeUntil ? notice : "");
     lastHud = now;
   }

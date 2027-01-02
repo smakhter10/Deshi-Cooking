@@ -2,7 +2,8 @@ const files = import.meta.glob<string>("../../assets/audio/elevenlabs-sfx/*/*.mp
   eager: true, query: "?url", import: "default",
 });
 const tracks = new Map(Object.entries(files).map(([file, url]) => [file.split("/").pop()!.slice(0, -4), url]));
-const music = import.meta.glob<string>("../../assets/audio/music/*.wav", {
+// The WAV masters live alongside these compressed, gapless playback copies.
+const music = import.meta.glob<string>("../../assets/audio/music/*.mp3", {
   eager: true, query: "?url", import: "default",
 });
 for (const [file, url] of Object.entries(music)) {
@@ -58,6 +59,21 @@ function cueStart(buffer: AudioBuffer): number {
   return Math.max(0, onset - 1) * windowSize / buffer.sampleRate;
 }
 
+function softenLoopSeam(buffer: AudioBuffer): void {
+  // MP3 padding is trimmed when decoded, but encoding can still leave a small
+  // discontinuity at the splice. Ease just the outer two milliseconds to zero.
+  const frames = Math.min(Math.round(buffer.sampleRate * .002), Math.floor(buffer.length / 2));
+  for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+    const samples = buffer.getChannelData(channel);
+    for (let i = 0; i < frames; i++) {
+      const taper = i / frames;
+      samples[i] = samples[i]! * taper;
+      const tail = samples.length - 1 - i;
+      samples[tail] = samples[tail]! * taper;
+    }
+  }
+}
+
 export function createEffects(effectsVolume: number, ambienceVolume: number, musicVolume: number) {
   let context: AudioContext | undefined;
   let buses: Record<Bus, GainNode> | undefined;
@@ -67,6 +83,7 @@ export function createEffects(effectsVolume: number, ambienceVolume: number, mus
   const targets: Partial<Record<Bus, number>> = {};
   const buffers = new Map<string, Promise<AudioBuffer | undefined>>();
   const onsets = new WeakMap<AudioBuffer, number>();
+  const smoothedLoops = new WeakSet<AudioBuffer>();
   const loops = new Map<string, Loop>();
   const lastCue = new Map<string, number>();
   const scopes = new Map<string, Scope>();
@@ -120,6 +137,10 @@ export function createEffects(effectsVolume: number, ambienceVolume: number, mus
       if (!buffer) {
         loop.retryAt = performance.now() + 2500;
         return;
+      }
+      if (loop.bus === "music" && !smoothedLoops.has(buffer)) {
+        softenLoopSeam(buffer);
+        smoothedLoops.add(buffer);
       }
       const source = ctx.createBufferSource();
       const level = ctx.createGain();
