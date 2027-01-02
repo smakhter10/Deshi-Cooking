@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 import type { GridSize } from "../core/coords";
 import type { ItemState, PlayerState, Position } from "../core/types";
 import { findArmContact } from "./armContact";
@@ -11,7 +12,7 @@ const CLIP_NAMES = ["Idle", "Walk", "CarryIdle", "CarryWalk"] as const;
 const WALK_STRIDE = { ratan: .904, mili: .868 };
 const PLAYER_COLORS = { ratan: 0x6bddad, mili: 0xe8a877 } as const;
 type CookName = keyof typeof PLAYER_COLORS;
-const APRON_TONES: Readonly<Record<string, number>> = { ApronFabric: 1, ApronBinding: 1.18, ApronPocket: 0.81 };
+const APRON_TONES: Readonly<Record<string, number>> = { ApronFabric: 1, ApronBinding: 1.18, ApronPocket: 0.81, ApronThread: 1.35 };
 
 function makeContactShadow(): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
   const size = 24;
@@ -180,8 +181,46 @@ export class CookRenderer {
   }
 }
 
+
+function makeClothNormal(): THREE.DataTexture {
+  const size = 32;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const xThread = x * Math.PI / 2;
+      const yThread = y * Math.PI / 2;
+      const offset = (y * size + x) * 4;
+      pixels[offset] = 128 + Math.round(Math.cos(xThread) * Math.sin(yThread / 2) * 27);
+      pixels[offset + 1] = 128 + Math.round(Math.cos(yThread) * Math.cos(xThread / 2) * 27);
+      pixels[offset + 2] = 250;
+      pixels[offset + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, size, size);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(16, 16);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export async function loadCookModel(cook: CookName) {
   const gltf = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + "assets/models/" + cook + ".glb");
+
+  const clothNormal = cook === "ratan" ? makeClothNormal() : undefined;
+  if (clothNormal) {
+    gltf.scene.traverse(node => {
+      if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial)) return;
+      const material = node.material;
+      if (node instanceof THREE.SkinnedMesh) node.frustumCulled = false;
+      if (!Object.hasOwn(APRON_TONES, material.name) && !["Teal kurta", "Gamcha woven check"].includes(material.name)) return;
+      material.normalMap = clothNormal;
+      material.normalScale.setScalar(.28);
+    });
+  }
+
   if (cook === "mili") {
     const towel = new THREE.Group();
     towel.name = "Folded tray cloth";
@@ -204,7 +243,7 @@ export async function loadCookModel(cook: CookName) {
   });
   return {
     create(grid: GridSize, color?: THREE.ColorRepresentation): CookRenderer {
-      return new CookRenderer(grid, gltf.scene.clone(true), clips, cook, color);
+      return new CookRenderer(grid, clone(gltf.scene), clips, cook, color);
     },
     dispose(): void {
       const materials = new Set<THREE.Material>();
@@ -213,6 +252,7 @@ export async function loadCookModel(cook: CookName) {
       });
       disposeGeometries(gltf.scene);
       materials.forEach(material => material.dispose());
+      clothNormal?.dispose();
     },
   };
 }

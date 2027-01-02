@@ -143,10 +143,10 @@ export function locomotionClips({ torso, head, braid, apronFlap, arms, legs, upp
 export async function exportRig(rig, animations, output) {
   // Batch parts of the same material on a single joint, preserving articulated transforms.
   rig.traverse(node => {
-    if (!node.isGroup) return;
+    if (!node.isGroup && !node.isBone) return;
     const batches = new Map();
     for (const child of node.children) {
-      if (!child.isMesh) continue;
+      if (!child.isMesh || child.isSkinnedMesh) continue;
       if (!batches.has(child.material)) batches.set(child.material, []);
       batches.get(child.material).push(child);
     }

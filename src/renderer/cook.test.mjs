@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { AnimationMixer, Mesh, MeshStandardMaterial, Raycaster, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { expect, it } from "vitest";
 import { createPlayer } from "../core/player";
 import { CookRenderer } from "./cook";
@@ -9,7 +10,7 @@ it.each(["ratan", "mili"])("loads %s, animates the joints, and moves the mug gri
   const bytes = readFileSync(new URL("../../public/assets/models/" + cook + ".glb", import.meta.url));
   const scene = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
   expect(scene.animations.map(clip => clip.name)).toEqual(["Idle", "Walk", "CarryIdle", "CarryWalk"]);
-  const view = new CookRenderer({ width: 10, height: 8 }, scene.scene.clone(true), scene.animations, cook);
+  const view = new CookRenderer({ width: 10, height: 8 }, clone(scene.scene), scene.animations, cook);
   const player = createPlayer("player-1", { x: 3, y: 3 }, "down");
   view.sync(player, player.position, 1, 0, false);
   const idleGrip = view.heldAnchor.position.clone();
@@ -121,6 +122,15 @@ it.each([
     centers.push(triangle[0].add(triangle[1]).add(triangle[2]).divideScalar(3));
   }
 
+  const posedTrousers = [];
+  scene.traverse(node => {
+    if (node.material?.name !== trousers) return;
+    const proxy = new Mesh(node.geometry.clone(), node.material);
+    proxy.matrixAutoUpdate = false;
+    posedTrousers.push({ node, proxy });
+  });
+  const proxies = posedTrousers.map(({ proxy }) => proxy);
+  const vertices = new Vector3();
   const ray = new Raycaster();
   const mixer = new AnimationMixer(scene);
   for (const clip of animations.filter(clip => clip.name.endsWith("Walk"))) {
@@ -128,12 +138,23 @@ it.each([
     for (let frame = 0; frame < 36; frame++) {
       mixer.setTime(frame / 36);
       scene.updateMatrixWorld(true);
+      // Skin each vertex once for the pose before casting the apron coverage rays.
+      for (const { node, proxy } of posedTrousers) {
+        proxy.matrixWorld.copy(node.matrixWorld);
+        if (!node.isSkinnedMesh) continue;
+        const positions = proxy.geometry.getAttribute("position");
+        for (let vertex = 0; vertex < positions.count; vertex++) {
+          node.getVertexPosition(vertex, vertices);
+          positions.setXYZ(vertex, vertices.x, vertices.y, vertices.z);
+        }
+        proxy.geometry.computeBoundingSphere();
+      }
       for (const center of centers) {
         const point = fabric.localToWorld(center.clone());
         for (const angle of [-.52, 0, .52]) {
           const toward = new Vector3(Math.sin(angle), .04, Math.cos(angle)).normalize();
           ray.set(point.clone().addScaledVector(toward, 1.5), toward.negate());
-          const [first] = ray.intersectObject(scene, true);
+          const [first] = ray.intersectObjects(proxies, false);
           const trousersCoverApron = first?.object.material.name === trousers && first.distance < 1.499;
           expect(trousersCoverApron, clip.name + " frame " + frame).toBe(false);
         }
@@ -141,4 +162,23 @@ it.each([
     }
     action.stop();
   }
+});
+
+
+it("keeps skinned Ratan joints attached to each preview's own skeleton", async () => {
+  const bytes = readFileSync(new URL("../../public/assets/models/ratan.glb", import.meta.url));
+  const { scene, animations } = await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer, "");
+  const player = clone(scene);
+  const arm = player.getObjectsByProperty("isSkinnedMesh", true).find(node => node.skeleton.bones.includes(player.getObjectByName("ForearmR")));
+  const original = scene.getObjectByName(arm.name);
+  expect(arm.isSkinnedMesh).toBe(true);
+  expect(arm.skeleton.bones).toContain(player.getObjectByName("ForearmR"));
+  expect(arm.skeleton.bones).not.toContain(scene.getObjectByName("ForearmR"));
+  const rest = arm.getVertexPosition(0, new Vector3());
+  const mixer = new AnimationMixer(player);
+  mixer.clipAction(animations.find(clip => clip.name === "CarryIdle")).play();
+  mixer.setTime(.25);
+  player.updateMatrixWorld(true);
+  expect(arm.getVertexPosition(0, new Vector3()).distanceTo(rest)).toBeGreaterThan(.10);
+  expect(original.getVertexPosition(0, new Vector3()).distanceTo(rest)).toBeLessThan(.0001);
 });
