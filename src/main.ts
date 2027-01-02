@@ -7,12 +7,14 @@ import { createOnline, normalizeRoom, type OnlineFrame } from "./online";
 import { facedTile } from "./core/interaction";
 import {
   activeCookingCatalog, arrangementTarget, buyUpgrade, canArrange, canPlaceFurniture, choosePowerUp, liftFurniture,
-  nextDay, placeFurniture, restoreFurnitureLayout, startService, updateRun, type FurnitureCarry, type RunEvent,
+  nextDay, placeFurniture, restoreFurnitureLayout, serviceAdmissionsClosed, serviceSeatingShortfall, startService, updateRun,
+  type FurnitureCarry, type RunEvent,
 } from "./core/run";
 import type { GameEvent, GridState, PlayerInput, Position } from "./core/types";
 import { foodArt } from "./data/art";
 import { CONFIG, INTERACTABLES, ITEMS, SUPPLIES, SURFACES, newDemo } from "./data/demo";
 import { InputManager, hasNativeKeyboardAction } from "./input/inputManager";
+import { createGamepadMenus } from "./input/gamepadMenus";
 import { createApplianceView } from "./renderer/applianceView";
 import { createBoardIndicators } from "./renderer/boardLabels";
 import { createArrangeView } from "./renderer/arrangeView";
@@ -179,7 +181,8 @@ async function bootstrap(): Promise<() => void> {
     stage.renderer.shadowMap.enabled = settings.quality === "high";
     const aspect = bounds.width / Math.max(1, bounds.height);
     fitIsoCamera(stage.camera, aspect, !titleContext);
-    stage.camera.zoom = titleContext ? (aspect > 0.8 ? 1.19 : 1.08) : 1;
+    const touchPortrait = aspect < .75 && window.matchMedia("(pointer: coarse)").matches;
+    stage.camera.zoom = titleContext ? (aspect > 0.8 ? 1.19 : 1.08) : touchPortrait ? 1.1 : 1;
     stage.camera.updateProjectionMatrix();
   }
 
@@ -244,7 +247,6 @@ async function bootstrap(): Promise<() => void> {
   }
 
   function show(next: Screen): void {
-    const enteringFromIntro = screen === "intro" && next === "game";
     if (next !== screen) {
       effects.stopScope("screen");
       if (next === "intro") {
@@ -289,8 +291,7 @@ async function bootstrap(): Promise<() => void> {
     if (next === "intro" || next === "game" || next === "shop" || next === "upgrades" || next === "results" || next === "pause") titleContext = false;
     screen = next;
     input.active = screen === "game";
-    // Keep a held Start button from also opening service as the chapter card closes.
-    if (!enteringFromIntro) input.clear();
+    input.clear();
     for (const player of state.players) delete player.velocity;
     accumulator = 0;
     prevPositions = state.players.map(player => ({ ...player.position }));
@@ -349,7 +350,11 @@ async function bootstrap(): Promise<() => void> {
   function service(): void {
     if ((online.launched && !online.hosting) || screen !== "game" || state.phase !== "preparation") return;
     if (arranging) return;
-    if (!startService(state, CONFIG)) return;
+    if (!startService(state, CONFIG)) {
+      const seats = serviceSeatingShortfall(state);
+      if (seats !== undefined) notify("Set up one clear table with {seats} reachable seats before opening.", { seats });
+      return;
+    }
     arranging = false;
     carry = null;
     notify("Service started · watch for the first order");
@@ -448,7 +453,22 @@ async function bootstrap(): Promise<() => void> {
       else void app.requestFullscreen?.().catch(() => undefined);
     },
     control(code, down) { if (down) input.press(code); else input.release(code); },
+    move(x, y) { input.touchMove(x, y); },
   }, settings, records);
+
+  function menuBack(): void {
+    if (online.launched && !online.hosting) return;
+    if (screen === "game" && arranging) layout();
+    else if (screen === "game") show("pause");
+    else if (screen === "intro" || screen === "lobby" || screen === "results") show("title");
+    else back();
+  }
+
+  const gamepadMenus = createGamepadMenus(element("#ui"), menuBack, () => {
+    if (online.launched && !online.hosting) return;
+    if (screen === "pause") back();
+    else show("pause");
+  });
 
   const down = (event: KeyboardEvent) => {
     if (event.repeat || (online.launched && !online.hosting)) return;
@@ -464,9 +484,7 @@ async function bootstrap(): Promise<() => void> {
       if (screen === "game" || screen === "pause" || screen === "settings" || screen === "guide" || screen === "upgrades") {
         effects.play("menu-back");
       }
-      if (screen === "game" && arranging) layout();
-      else if (screen === "game") show("pause");
-      else back();
+      if (screen !== "intro" && screen !== "lobby" && screen !== "results") menuBack();
       return;
     }
     if (screen !== "game" || hasNativeKeyboardAction(event)) return;
@@ -582,7 +600,8 @@ async function bootstrap(): Promise<() => void> {
     const dt = Math.min(0.25, Math.max(0, (now - lastFrame) / 1000));
     lastFrame = now;
     const visitor = online.launched && !online.hosting;
-    if (screen === "intro" && !visitor && input.sampleInput(state.players[0]!.id, 0).confirm) enterChapter();
+    gamepadMenus.sync(screen, now, state.phase === "service");
+    const useController = !gamepadMenus.blocksGameplay;
     if (online.hosting && online.launched) {
       const sharedScreen = screen === "settings" || screen === "guide" ? "pause" : screen;
       if (sharedScreen !== "title" && sharedScreen !== "lobby") {
@@ -590,7 +609,7 @@ async function bootstrap(): Promise<() => void> {
       }
     }
     if (visitor && screen === "game") {
-      const frame = input.sampleInput(online.localId, 0);
+      const frame = input.sampleInput(online.localId, 0, useController);
       if (frame.interact || frame.pickUp || now - lastOnlineInput >= 33) {
         online.sendInput(frame);
         lastOnlineInput = now;
@@ -606,8 +625,8 @@ async function bootstrap(): Promise<() => void> {
       events.length = 0;
       notices.length = 0;
       const inputs = online.hosting && online.launched
-        ? [input.sampleInput(online.localId, 0), ...online.remoteInputs(now)]
-        : state.players.map((player, index) => input.sampleInput(player.id, index));
+        ? [input.sampleInput(online.localId, 0, useController), ...online.remoteInputs(now)]
+        : state.players.map((player, index) => input.sampleInput(player.id, index, index !== 0 || useController));
       if (inputs.some(current => current.confirm)) service();
       updateRun(state, inputs, FIXED_DT, runConfig, events, notices, arranging);
       if (arranging) arrangeInputs(inputs);
@@ -628,7 +647,8 @@ async function bootstrap(): Promise<() => void> {
     runAudio.sync(state, carry, screen === "game" ? "live" : atStall ? "stall" : "silent", now);
     const playStallMusic = screen === "game" || (atStall && screen !== "intro");
     const serving = playStallMusic && state.phase === "service";
-    const finalStretch = serving && state.serviceResolvedAt === undefined && serviceLimit(state.day) - state.elapsed <= 15;
+    const finalStretch = serving && !serviceAdmissionsClosed(state) && state.serviceResolvedAt === undefined
+      && serviceLimit(state.day) - state.elapsed <= 15;
     const musicAttenuation = screen === "game" ? 1 : .35;
     effects.setLoop("music/main-menu", titleContext, "music", .54);
     effects.setLoop("music/stall-preparation", playStallMusic && state.phase === "preparation", "music", .44 * musicAttenuation);

@@ -64,6 +64,25 @@ export function facedWorkTile(grid: GridState, player: PlayerState): GridPositio
   return getObjectAt(grid, behind)?.type === "table" ? behind : tile;
 }
 
+/** Serving can catch the corner of a nearby table or stool when the grid-facing tile misses it. */
+export function nearbyFacedDiningObject(grid: GridState, player: PlayerState): GridObject | undefined {
+  if (!player.isActive) return undefined;
+  const facing = player.heading === undefined ? FACING_STEP[player.facing]
+    : { x: Math.sin(player.heading), y: Math.cos(player.heading) };
+  let closest: GridObject | undefined;
+  let reach = .7;
+  for (const object of Object.values(grid.objects)) {
+    if (object.type !== "table" && object.type !== "stool") continue;
+    const dx = object.position.x + (object.width - 1) / 2 - player.position.x;
+    const dy = object.position.y + (object.height - 1) / 2 - player.position.y;
+    const distance = Math.hypot(Math.max(0, Math.abs(dx) - object.width / 2), Math.max(0, Math.abs(dy) - object.height / 2));
+    if (distance > reach || dx * facing.x + dy * facing.y < .25 * Math.hypot(dx, dy)) continue;
+    closest = object;
+    reach = distance;
+  }
+  return closest;
+}
+
 function footprintCovers(object: GridObject, x: number, y: number): boolean {
   return (
     x >= object.position.x &&

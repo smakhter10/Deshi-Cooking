@@ -2,7 +2,9 @@ import { expect, it } from "vitest";
 import { CONFIG, newDemo } from "../data/demo";
 import { ARRIVAL_GAP, CUSTOMER_PROGRESSION, FIRST_ARRIVAL_GAP, POWER_UPS, serviceLimit } from "./chapter";
 import { createDishItem, getContainerContents } from "./items";
-import { activeCookingCatalog, buyUpgrade, choosePowerUp, nextDay, startService, updateRun, type RunState } from "./run";
+import { moveObject } from "./placement";
+import { activeCookingCatalog, buyUpgrade, choosePowerUp, interactionHint, liftFurniture, nextDay, placeFurniture,
+  serviceAdmissionsClosed, serviceSeatingShortfall, startService, updateRun, type RunState } from "./run";
 import { customerMood, entranceOf, findSeats } from "./service";
 import type { Direction, PlayerInput } from "./types";
 
@@ -22,10 +24,40 @@ function act(run: RunState, x: number, y: number, facing: Direction, pickUp: boo
   });
 }
 
+function consolidateSeating(run: RunState): void {
+  const required = Math.max(...CUSTOMER_PROGRESSION[run.day - 1]!);
+  if (required >= 3) expect(moveObject(run.grid, "stool-3", { x: 5, y: 4 }).valid).toBe(true);
+  if (required === 4) expect(moveObject(run.grid, "stool-4", { x: 4, y: 3 }).valid).toBe(true);
+}
+
+it("requires a reachable four-seat table on day eight without consuming the schedule or seed on rejection", () => {
+  const run = newDemo(15, false, false);
+  run.day = 8;
+  const rng = run.rng;
+  expect(serviceSeatingShortfall(run)).toBe(4);
+  expect(startService(run, CONFIG)).toBe(false);
+  expect(run).toMatchObject({ phase: "preparation", schedule: [], rng });
+  const player = run.players[0]!;
+  player.position = { x: 2, y: 5 };
+  player.facing = "down";
+  const thirdSeat = liftFurniture(run, player);
+  expect(thirdSeat?.object.id).toBe("stool-3");
+  expect(placeFurniture(run, thirdSeat!, { x: 5, y: 4 })).toBeNull();
+  player.position = { x: 5, y: 6 };
+  player.facing = "left";
+  const fourthSeat = liftFurniture(run, player);
+  expect(fourthSeat?.object.id).toBe("stool-4");
+  expect(placeFurniture(run, fourthSeat!, { x: 4, y: 3 })).toBeNull();
+  expect(serviceSeatingShortfall(run)).toBeUndefined();
+  expect(startService(run, CONFIG)).toBe(true);
+  expect(run.schedule.some(order => run.schedule.filter(member => member.partyId === order.partyId).length === 4)).toBe(true);
+});
+
 it("schedules the documented group mix and arrival gaps on every day", () => {
   for (const [i, plan] of CUSTOMER_PROGRESSION.entries()) {
     const run = newDemo(i + 203, false, false);
     run.day = i + 1;
+    consolidateSeating(run);
     expect(startService(run, CONFIG)).toBe(true);
     const partyIds = [...new Set(run.schedule.map(order => order.partyId))];
     const parties = partyIds.map(id => run.schedule.filter(order => order.partyId === id));
@@ -53,6 +85,7 @@ it("varies first arrivals and each guest's order across seeds, even with an earl
     const dayOne = newDemo(seed, false, false);
     const daySix = newDemo(seed, false, false);
     daySix.day = 6;
+    consolidateSeating(daySix);
     startService(dayOne, CONFIG);
     startService(daySix, CONFIG);
     arrivals.add(dayOne.schedule[0]!.at);
@@ -80,6 +113,7 @@ it.each([
 ])("uses the day %i patience limit for both phases and applies card bonuses afterward", (day, coOp, patience) => {
   const run = newDemo(11, coOp, false);
   run.day = day;
+  consolidateSeating(run);
   run.cards.push("patient_queue", "regulars");
   startService(run, CONFIG);
   run.schedule = [{ at: 0, dish: "lal_cha", partyId: 1 }];
@@ -121,6 +155,7 @@ it("opens the bun stand and serves a Butter Bun by hand, then cooks and plates S
   const bun = run.items.find(item => item.id === player.heldItemId);
   expect(bun).toMatchObject({ kind: "dish", type: "butter_bun" });
 
+  consolidateSeating(run);
   expect(startService(run,CONFIG)).toBe(true);
   run.schedule = [{ at: 0, dish: "butter_bun", partyId: 1 }];
   tick(run,8);
@@ -178,7 +213,7 @@ it("applies upgrades, creates enough reachable seats for four, and spends furnit
   expect(run.customers.every(customer => customer.status === "leaving")).toBe(true);
 });
 
-it("pays speed bonuses before drafting and keeps a recoverable deadline separate from a failed run", () => {
+it("pays speed bonuses before drafting and opens the next day after the pick", () => {
   const run = newDemo(47,false,false);
   run.cards.push("rush_bonus");
   startService(run,CONFIG);
@@ -198,25 +233,92 @@ it("pays speed bonuses before drafting and keeps a recoverable deadline separate
   expect(chosen).not.toBe("rush_bonus");
   expect(POWER_UPS[chosen].day).toBe(1);
   expect(choosePowerUp(run, 1)).toBe(false);
-  nextDay(run, CONFIG);
-  startService(run, CONFIG);
+  expect(nextDay(run, CONFIG)).toBe(true);
+  expect(run).toMatchObject({ phase: "preparation", day: 2 });
+});
+
+it("stops arrivals at closing, then lets a guest be served from the side of an attached stool", () => {
+  const run = newDemo(47, false, false);
+  expect(startService(run, CONFIG)).toBe(true);
+  const limit = serviceLimit(run.day);
   run.schedule = [{ at: 0, dish: "lal_cha", partyId: 1 },
-    { at: 0, dish: "dudh_cha", partyId: 1 }];
-  run.elapsed = serviceLimit(run.day) - .05;
+    { at: limit, dish: "dudh_cha", partyId: 2 },
+    { at: limit + .01, dish: "lal_cha", partyId: 3 }];
+  tick(run, 8);
+  expect(run.customers[0]).toMatchObject({ status: "ordering", tableId: "table-1" });
+  run.elapsed = limit - .05;
   tick(run,.1);
-  expect(run).toMatchObject({phase:"shop", misses:1, shiftBonus:0});
-  choosePowerUp(run, 0);
-  nextDay(run, CONFIG);
+  expect(serviceAdmissionsClosed(run)).toBe(true);
+  expect(run).toMatchObject({ phase: "service", day: 1, arrived: 1, elapsed: limit, misses: 0 });
+
+  const player = run.players[0]!;
+  const cup = run.items.find(item => item.type === "cup")!;
+  cup.location = { type: "player", playerId: player.id };
+  player.heldItemId = cup.id;
+  run.items.push(createDishItem("closing-tea", "lal_cha", { type: "container", containerId: cup.id }));
+  player.position = { x: 3, y: 5 };
+  player.facing = "up";
+  expect(interactionHint(run, player, CONFIG)).toBe("Serve Lal Cha");
+  act(run, 3, 5, "up", false);
+  expect(run.customers[0]?.dishwareId).toBe(cup.id);
+  tick(run, 12);
+  expect(run).toMatchObject({ phase: "shop", day: 1, arrived: 1, misses: 0, served: 1, shiftSales: 10, shiftBonus: 0 });
+});
+
+it("keeps already queued customers waiting at closing and applies their normal patience losses", () => {
+  const run = newDemo(47, false, false);
   run.misses = 2;
-  startService(run,CONFIG);
+  expect(startService(run, CONFIG)).toBe(true);
+  run.schedule = [1, 2, 3].map(partyId => ({ at: 0, dish: "lal_cha", partyId }));
+  tick(run, 8);
+  const queued = run.customers.find(customer => customer.status === "waiting")!;
+  expect(queued.partyId).toBe(3);
+  queued.patience = 1;
   run.elapsed = serviceLimit(run.day) - .05;
-  tick(run,.1);
+  tick(run, .1);
+  expect(run).toMatchObject({ phase: "service", misses: 2, arrived: 3 });
+  expect(queued.status).toBe("waiting");
+  expect(queued.patience).toBeCloseTo(.9);
+  tick(run, 1);
   expect(run).toMatchObject({phase:"game_over", misses:3, draftSize:0});
+});
+
+it.each([
+  ["north", 4, 3, "down"],
+  ["east", 5, 4, "left"],
+  ["west through a stool", 2, 4, "right"],
+  ["south through a stool", 4, 6, "up"],
+  ["off-center at the northeast corner", 5, 3.45, "left"],
+] as const)("serves the matching order from the %s side of a shared table", (_, x, y, facing) => {
+  const run = newDemo(47, false, false);
+  expect(moveObject(run.grid, "stool-4", { x: 2, y: 5 }).valid).toBe(true);
+  expect(startService(run, CONFIG)).toBe(true);
+  run.schedule = (["lal_cha", "dudh_cha"] as const).map(dish => ({ at: 0, dish, partyId: 1 }));
+  tick(run, 8);
+  const [lal, dudh] = run.customers;
+  expect(lal).toMatchObject({ status: "ordering", tableId: "table-1" });
+  expect(dudh).toMatchObject({ status: "ordering", tableId: "table-1" });
+
+  const player = run.players[0]!;
+  const cup = run.items.find(item => item.type === "cup")!;
+  cup.location = { type: "player", playerId: player.id };
+  player.heldItemId = cup.id;
+  run.items.push(createDishItem("shared-table-tea", "dudh_cha", { type: "container", containerId: cup.id }));
+  act(run, 6, 4, "left", false);
+  expect(player.heldItemId).toBe(cup.id);
+  player.position = { x, y };
+  player.facing = facing;
+  expect(interactionHint(run, player, CONFIG)).toBe("Serve Dudh Cha");
+  act(run, x, y, facing, false);
+  expect(dudh?.dishwareId).toBe(cup.id);
+  expect(cup.location).toEqual({ type: "object", objectId: "table-1", seatId: dudh?.seatId });
+  expect(lal).toMatchObject({ status: "ordering", dishwareId: null });
 });
 
 it("resolves day ten as chapter completion and prevents an eleventh day", () => {
   const run = newDemo(50,false,false);
   run.day = 10;
+  consolidateSeating(run);
   startService(run,CONFIG);
   run.arrived = run.schedule.length;
   run.elapsed = 210;

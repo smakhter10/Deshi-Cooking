@@ -1,5 +1,5 @@
-import { POWER_UPS, UPGRADES, serviceLimit, shopOffers, type PowerUpId, type UpgradeId } from "../core/chapter";
-import type { RunState } from "../core/run";
+import { CUSTOMER_PROGRESSION, POWER_UPS, UPGRADES, serviceLimit, shopOffers, type PowerUpId, type UpgradeId } from "../core/chapter";
+import { serviceAdmissionsClosed, type RunState } from "../core/run";
 import { customerMood, customerPatienceFraction, isCustomerSeated } from "../core/service";
 import { foodArt, glassArt, portraitArt } from "../data/art";
 import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
@@ -51,6 +51,7 @@ export interface UiActions {
   layout(): void;
   fullscreen(): void;
   control(code: string, down: boolean): void;
+  move(x: number, y: number): void;
 }
 
 const SHOP_GROUPS = [
@@ -79,7 +80,6 @@ const POWER_ART: Record<PowerUpId, string> = {
 };
 
 const CONTROL_KEYS = [
-  ["KeyW", "↑", "Move up"], ["KeyA", "←", "Move left"], ["KeyS", "↓", "Move down"], ["KeyD", "→", "Move right"],
   ["KeyF", "Pick / Place"], ["KeyE", "Use"],
 ];
 
@@ -129,9 +129,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     '<details class="recipe-panel" open><summary data-copy="Recipes"></summary><div class="panel-body" data-recipes></div></details>',
     '<div class="play-dock"><p class="notice" data-notice role="status" hidden></p>',
     '<div class="dock-meta"><p class="station-state" data-cooking hidden></p><div class="phase-controls" data-phase hidden></div></div>',
-    '<div class="hands" data-hands></div>',
-    '<div class="touch"><div class="touch-move">' + CONTROL_KEYS.slice(0, 4).map(([key, label, direction]) => '<button data-copy-label="' + direction + '" data-control="' + key + '">' + label + '</button>').join("") + '</div>',
-    '<div class="touch-actions">' + CONTROL_KEYS.slice(4).map(([key, label]) => '<button data-control="' + key + '" data-copy="' + label + '"></button>').join("") + '</div></div></div>',
+    '<div class="hands" data-hands></div></div>',
+    '<div class="touch"><div class="touch-stick" role="group" data-copy-label="Movement stick"><span aria-hidden="true"></span></div>',
+    '<div class="touch-actions">' + CONTROL_KEYS.map(([key, label]) => '<button data-control="' + key + '" data-copy="' + label + '"></button>').join("") + '</div></div>',
     '</section><div class="scrim" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1"></section></div>',
   ].join("");
 
@@ -152,7 +152,9 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   const recipes = get(root, "[data-recipes]");
   const solo = get<HTMLButtonElement>(title, "[data-start=solo]");
   const coop = get<HTMLButtonElement>(title, "[data-start=coop]");
-  if (window.matchMedia("(max-width: 780px)").matches) get<HTMLDetailsElement>(root, ".recipe-panel").open = false;
+  if (window.matchMedia("(max-width: 780px), (pointer: coarse) and (max-height: 500px)").matches) {
+    get<HTMLDetailsElement>(root, ".recipe-panel").open = false;
+  }
   const phase = get(root, "[data-phase]");
   const hand = get(root, "[data-hands]");
   const cooking = get(root, "[data-cooking]");
@@ -233,6 +235,46 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   root.addEventListener("change", onChange);
   root.addEventListener("focusin", onFocus);
   const touchBindings: (() => void)[] = [];
+  const stick = get(play, ".touch-stick");
+  let stickPointer: number | undefined;
+  const moveStick = (event: PointerEvent) => {
+    if (stickPointer !== event.pointerId) return;
+    const bounds = stick.getBoundingClientRect();
+    const radius = bounds.width * .31;
+    const dx = event.clientX - bounds.left - bounds.width / 2;
+    const dy = event.clientY - bounds.top - bounds.height / 2;
+    const distance = Math.hypot(dx, dy);
+    const scale = 1 / Math.max(radius, distance);
+    stick.style.setProperty("--stick-x", `${dx * scale * radius}px`);
+    stick.style.setProperty("--stick-y", `${dy * scale * radius}px`);
+    const strength = Math.max(0, (Math.min(1, distance / radius) - .14) / .86);
+    actions.move(dx * strength / (distance || 1), dy * strength / (distance || 1));
+  };
+  const stopStick = (event?: PointerEvent) => {
+    if (event && event.pointerId !== stickPointer) return;
+    const pointer = stickPointer;
+    stickPointer = undefined;
+    if (pointer !== undefined && stick.hasPointerCapture(pointer)) stick.releasePointerCapture(pointer);
+    stick.style.removeProperty("--stick-x");
+    stick.style.removeProperty("--stick-y");
+    actions.move(0, 0);
+  };
+  const startStick = (event: PointerEvent) => {
+    if (stickPointer !== undefined || event.button !== 0) return;
+    event.preventDefault();
+    stickPointer = event.pointerId;
+    stick.setPointerCapture(event.pointerId);
+    moveStick(event);
+  };
+  stick.addEventListener("pointerdown", startStick);
+  stick.addEventListener("pointermove", moveStick);
+  stick.addEventListener("lostpointercapture", stopStick);
+  touchBindings.push(() => {
+    stopStick();
+    stick.removeEventListener("pointerdown", startStick);
+    stick.removeEventListener("pointermove", moveStick);
+    stick.removeEventListener("lostpointercapture", stopStick);
+  });
   for (const button of root.querySelectorAll<HTMLButtonElement>("[data-control]")) {
     const code = button.dataset.control;
     if (!code) continue;
@@ -428,7 +470,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         `<details><summary>${t("Controls")}</summary>
           <p><b>${t("P1")}</b> <kbd>WASD</kbd> · <kbd>F</kbd> ${t("Pick / Place")} · <kbd>E</kbd> ${t("Use")}</p>
           <p><b>${t("P2")}</b> ${t("Arrow keys")} · <kbd>K</kbd> ${t("Pick / Place")} · <kbd>J</kbd> ${t("Use")}</p>
-          <p><b>${t("Gamepad")}</b> ${t("Stick/D-pad · West pick / place · South use · Start opens service")}</p>
+          <p><b>${t("Gamepad")}</b> ${t("Stick/D-pad to move · X to pick / place · A to use · Start to open service")}</p>
+          <p>${t("Menus: stick/D-pad to move focus · A to select · B to go back · Y to focus stall controls")}</p>
         </details><button class="primary" data-back>${t("Back")}</button>`,
       ].join(""));
     } else if (screen === "pause" && actions.online.launched && !actions.online.hosting) {
@@ -545,14 +588,16 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   }
 
   function updateHud(state: RunState, players: PlayerHud[], cook: string, arranging: boolean): void {
-    const phaseLabel = arranging ? "Arranging" : state.practice ? "Practice" : { preparation: "Prep", service: "Service", shop: "Shop", game_over: "Closed", chapter_complete: "Closed" }[state.phase];
+    const doorsClosed = serviceAdmissionsClosed(state);
+    const phaseLabel = arranging ? "Arranging" : state.practice ? "Practice" : { preparation: "Prep", service: doorsClosed ? "Doors closed" : "Service", shop: "Shop", game_over: "Closed", chapter_complete: "Closed" }[state.phase];
     content(stats, `<div class="run-day"><b>${t("Day {day}", { day: state.day })}</b><span class="phase-chip">${t(phaseLabel)}</span></div>
       <div class="stat stat-cash">${cashBadge(state.money)}</div>
       <span class="stat" data-urgent="${state.misses >= 2}"><small>${t("Groups lost")}</small><b>${number(state.misses)}/${number(3)}</b></span>
-      ${state.phase === "service" && !state.practice ? serviceMeter(state) : ""}`);
+      ${state.phase === "service" && !state.practice && !doorsClosed ? serviceMeter(state) : ""}`);
     const seated = state.customers.filter(isCustomerSeated);
     const queue = state.customers.filter(customer => customer.status === "waiting" || customer.status === "walking").length;
-    orderPanel.hidden = state.phase === "preparation" && state.day < 8 && seated.length === 0 && queue === 0;
+    const seatsNeeded = Math.max(...CUSTOMER_PROGRESSION[state.day - 1]!);
+    orderPanel.hidden = state.phase === "preparation" && seatsNeeded <= 2 && seated.length === 0 && queue === 0;
     const tickets = seated.map(customer => {
       const seconds = Math.ceil(Math.max(0, customer.patience));
       const percent = Math.round(customerPatienceFraction(customer) * 100);
@@ -569,8 +614,10 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
         </article>`;
     }).join("");
     content(orders, tickets + (queue ? `<p class="minor">${t("{count} arriving / waiting", { count: queue })}</p>` : "")
-      + (!seated.length && !queue ? `<p class="minor">${t(state.phase === "preparation" ? state.day >= 8 ? "Prepare a table with four seats before opening." : "Open service when ready." : "Waiting for customers.")}</p>` : "")
-      + (state.phase === "service" && !state.practice
+      + (!seated.length && !queue && !doorsClosed ? `<p class="minor">${state.phase === "preparation" && seatsNeeded > 2
+        ? t("Largest group today: {seats} guests at one table.", { seats: seatsNeeded })
+        : t(state.phase === "preparation" ? "Open service when ready." : "Waiting for customers.")}</p>` : "")
+      + (doorsClosed ? `<p class="minor">${t("No more arrivals. Finish the remaining orders.")}</p>` : state.phase === "service" && !state.practice
         ? `<p class="minor">${t("Arrivals {arrived} / {total}", { arrived: new Set(state.schedule.slice(0, state.arrived).map(order => order.partyId)).size, total: new Set(state.schedule.map(order => order.partyId)).size })}</p>` : ""));
     content(recipes, CONFIG.recipes.map(recipe => {
       const day = recipe.unlockDay ?? 1;
@@ -613,6 +660,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
   }
 
   function show(next: Screen, basedOnTitle: boolean, state: RunState, started: boolean): void {
+    if (next !== "game") stopStick();
     const wasModal = !scrim.hidden;
     const wasIntro = screen === "intro";
     const isIntro = next === "intro";

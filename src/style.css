@@ -854,20 +854,45 @@ kbd {
   .bubble-patience { width: 25px; }
 }
 @media (pointer: coarse) {
-  .touch { display: flex; width: 100%; justify-content: space-between; gap: 8px; }
-  .touch > div { display: grid; gap: 3px; align-items: end; }
-  .touch-move { grid-template-columns: repeat(3, auto); }
-  .touch-move button:first-child { grid-column: 2; }
-  .touch-move button:nth-child(n+2) { grid-row: 2; }
-  .touch-actions { grid-template-columns: repeat(2, auto); }
+  .touch {
+    --stick-size: 92px;
+    position: absolute;
+    inset: auto max(var(--gutter), env(safe-area-inset-right)) max(var(--gutter), env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+    display: flex; justify-content: space-between; align-items: end; gap: 8px; pointer-events: none;
+  }
+  .touch-stick {
+    width: var(--stick-size); height: var(--stick-size); flex: none; border: 2px solid #e9d19c91;
+    border-radius: 50%; background: #123a33be; display: grid; place-items: center;
+    pointer-events: auto; touch-action: none; user-select: none;
+  }
+  .touch-stick span {
+    width: 42%; height: 42%; border-radius: 50%; border: 2px solid #ffe3a8;
+    background: #d39345; box-shadow: 0 2px 5px #12271fa8;
+    transform: translate(var(--stick-x, 0px), var(--stick-y, 0px)); pointer-events: none;
+  }
+  .touch-actions { display: flex; gap: 8px; align-items: end; }
   .touch button {
-    touch-action: none; min-height: 38px; min-width: 39px; padding-inline: 6px; border: 1px solid #e9d19c91;
-    border-radius: 6px; background: var(--forest); color: var(--cream); font-size: 12px; font-weight: 700;
+    touch-action: none; pointer-events: auto; min-height: 50px; min-width: 58px; max-width: 105px;
+    padding-inline: 8px; border: 2px solid #e9d19c91; border-radius: 14px;
+    background: var(--forest); color: var(--cream); font-size: 13px; font-weight: 700;
   }
   .touch button:active { background: #934f34; }
+  .play-dock { bottom: calc(max(var(--gutter), env(safe-area-inset-bottom)) + 102px); }
+  .play-view kbd, .chapter-intro kbd { display: none; }
+  .ingredient-icons img { width: 22px; height: 22px; }
 }
-@media (max-height: 460px) {
-  .touch button { min-height: 32px; }
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .touch { --stick-size: 74px; }
+  .play-dock { bottom: max(var(--gutter), env(safe-area-inset-bottom)); }
+  .play-dock .hands, .play-dock .notice, .play-dock .station-state { max-width: min(310px, 40vw); }
+  .play-dock .phase-controls {
+    position: fixed; right: max(var(--gutter), env(safe-area-inset-right));
+    bottom: calc(max(var(--gutter), env(safe-area-inset-bottom)) + 60px);
+    flex-direction: column; width: min(180px, 24vw);
+  }
+  .play-dock .phase-controls button { width: 100%; white-space: normal; }
+  .orders, .recipe-panel { width: min(170px, 22vw); }
+  .orders .panel-body, .recipe-panel .panel-body { max-height: 27dvh; overflow: auto; }
 }
 
 @media (max-aspect-ratio: 3/2) {
@@ -1016,6 +1041,11 @@ kbd {
 }
 @media (pointer: coarse) {
   .play-view .recipe-panel summary, .play-dock .phase-controls button { min-height: 44px; }
+}
+
+#ui[data-pad-focus="true"] :is(button, input, select, summary):focus {
+  outline: 3px solid #f6bf54; outline-offset: 2px;
+  box-shadow: 0 0 0 2px #522a19;
 }
 
 .lobby-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 10px; }

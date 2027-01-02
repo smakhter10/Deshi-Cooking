@@ -324,7 +324,8 @@ describe("playable demo", () => {
     run.day = 5;
     run.misses = 2;
     expect(buyUpgrade(run, CONFIG, "sink")).toBe(false);
-    startService(run, CONFIG);
+    expect(moveObject(run.grid, "stool-3", { x: 5, y: 4 }).valid).toBe(true);
+    expect(startService(run, CONFIG)).toBe(true);
     run.arrived = run.schedule.length;
     tick(run, DT);
     expect(run.draftSize).toBe(3);

@@ -128,7 +128,7 @@ Start the timer when service opens. Days 1–5 have a **4:00** limit and Days 6�
 | 1.10× | By 3:35 | By 5:10 |
 | 1.00× | By 4:00 | By 6:00 |
 
-A Day 1 with ৳60 in base sales pays **৳78** at 1.30×. Every scheduled group must be served to qualify for a speed bonus. At the service deadline, each unfinished group leaves and counts as one loss. If the run stays below the three-loss threshold for that five-day stretch, players keep completed sales and advance with base pay. If the deadline triggers the third loss, the run ends.
+A Day 1 with ৳60 in base sales pays **৳78** at 1.30×. Every scheduled group must be served to qualify for a speed bonus. At the deadline, the stall stops admitting new groups. Customers already seated, walking to a table, or waiting outside can still be served and pay normally. Groups that never arrive earn no money and count for no losses. The day advances after the remaining customers leave. The existing patience and group-loss rules still apply to customers who arrived.
 
 ## Later design decisions
 

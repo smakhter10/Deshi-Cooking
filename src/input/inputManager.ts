@@ -45,6 +45,8 @@ export class InputManager {
   private readonly pendingMove = new Set<string>();
   private readonly queued = [new Set<Action>(), new Set<Action>()];
   private readonly padButtons = new Map<number, Set<number>>();
+  private touchX = 0;
+  private touchY = 0;
   coOp = false;
   active = false;
 
@@ -83,14 +85,27 @@ export class InputManager {
     this.pressed.delete(code);
   }
 
+  touchMove(x: number, y: number): void {
+    this.touchX = x;
+    this.touchY = y;
+  }
+
+  private pads() {
+    return Array.from(navigator.getGamepads?.() ?? []).filter(pad => pad?.mapping === "standard");
+  }
+
   readonly clear = (): void => {
     this.pressed.clear();
     this.pendingMove.clear();
     this.queued.forEach(queue => queue.clear());
     this.padButtons.clear();
+    this.touchMove(0, 0);
+    this.pads().forEach((pad, index) => {
+      this.padButtons.set(index, new Set(pad?.buttons.flatMap((button, number) => button.pressed ? [number] : []) ?? []));
+    });
   };
 
-  sampleInput(playerId: string, index: number): PlayerInput {
+  sampleInput(playerId: string, index: number, usePad = true): PlayerInput {
     const playerMoves: Readonly<Record<string, readonly number[]>> = MOVES[index] ?? {};
     const otherMoves: Readonly<Record<string, readonly number[]>> = index === 0 && !this.coOp ? MOVES[1]! : {};
     const move = movementFromKeys([...this.pressed, ...this.pendingMove], playerMoves, otherMoves);
@@ -98,13 +113,12 @@ export class InputManager {
       if (pending in playerMoves || pending in otherMoves) this.pendingMove.delete(pending);
     }
     const queue = this.queued[index];
-    const pads = Array.from(navigator.getGamepads?.() ?? []).filter(pad => pad?.mapping === "standard");
-    const pad = pads[index];
+    const pad = this.pads()[index];
     const previous = this.padButtons.get(index) ?? new Set();
     const held = new Set(pad?.buttons.flatMap((button, number) => button.pressed ? [number] : []) ?? []);
     this.padButtons.set(index, held);
     for (const [number, action] of CONTROLLER_ACTIONS) {
-      if (held.has(number) && !previous.has(number)) queue?.add(action);
+      if (usePad && held.has(number) && !previous.has(number)) queue?.add(action);
     }
     const stickX = pad?.axes[0] ?? 0;
     const stickY = pad?.axes[1] ?? 0;
@@ -113,12 +127,13 @@ export class InputManager {
     const dpadX = Number(held.has(15)) - Number(held.has(14));
     const dpadY = Number(held.has(13)) - Number(held.has(12));
     const directionalPad = [12, 13, 14, 15].some(number => held.has(number));
-    const moveX = move?.[0] ?? (directionalPad ? dpadX : stickX * scale);
-    const moveY = move?.[1] ?? (directionalPad ? dpadY : stickY * scale);
+    const touch = index === 0 && (this.touchX !== 0 || this.touchY !== 0);
+    const moveX = move?.[0] ?? (touch ? this.touchX : usePad ? (directionalPad ? dpadX : stickX * scale) : 0);
+    const moveY = move?.[1] ?? (touch ? this.touchY : usePad ? (directionalPad ? dpadY : stickY * scale) : 0);
     const input = {
       playerId, moveX, moveY,
       interact: queue?.has("interact") ?? false, pickUp: queue?.has("pickUp") ?? false,
-      pickUpHeld: this.pressed.has(index === 0 ? "KeyF" : "KeyK") || held.has(2),
+      pickUpHeld: this.pressed.has(index === 0 ? "KeyF" : "KeyK") || (usePad && held.has(2)),
       drop: false, load: false, unload: false, confirm: queue?.has("confirm") ?? false,
     };
     queue?.clear();
