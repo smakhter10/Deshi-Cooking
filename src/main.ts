@@ -1,7 +1,7 @@
 import "./style.css";
 import { serviceLimit } from "./core/chapter";
 import { isTileWalkable } from "./core/grid";
-import { getCarriedItem, getItemsOnObject } from "./core/items";
+import { getCarriedItem, getContainerContents, getItemsOnObject } from "./core/items";
 import { createPlayer } from "./core/player";
 import { createOnline, normalizeRoom, type OnlineFrame } from "./online";
 import { facedTile } from "./core/interaction";
@@ -14,6 +14,7 @@ import type { GameEvent, GridState, PlayerInput, Position } from "./core/types";
 import { foodArt } from "./data/art";
 import { CONFIG, INTERACTABLES, ITEMS, SUPPLIES, SURFACES, newDemo } from "./data/demo";
 import { InputManager, hasNativeKeyboardAction } from "./input/inputManager";
+import { actionPrompt } from "./input/bindings";
 import { createGamepadMenus } from "./input/gamepadMenus";
 import { createApplianceView } from "./renderer/applianceView";
 import { createBoardIndicators } from "./renderer/boardLabels";
@@ -85,6 +86,8 @@ async function bootstrap(): Promise<() => void> {
   const effects = createEffects(settings.volume, settings.ambienceVolume, settings.musicVolume);
   const runAudio = createRunAudio(effects);
   const input = new InputManager(window);
+  input.stickDeadzone = settings.stickDeadzone;
+  input.stickSensitivity = settings.stickSensitivity;
   clearCheckpoint();
   let state = newDemo(1, false, settings.relaxed);
   input.coOp = state.players.length > 1;
@@ -132,6 +135,7 @@ async function bootstrap(): Promise<() => void> {
 
   function createViews() {
     worldRevision++;
+    stage.fitStallShadows(state.grid.width, state.grid.height);
     const world = buildWorld(state.grid, stallAssets);
     const scenery = createScenery(state.grid);
     const apronColor = settings.uniform === "indigo" ? cssPalette("--staff-apron-indigo") : undefined;
@@ -142,11 +146,11 @@ async function bootstrap(): Promise<() => void> {
     });
     const anchors = new Map(state.players.flatMap((player, index) => {
       const view = playerViews[index];
-      return view ? [[player.id, view.heldAnchor] as const] : [];
+      return view ? [[player.id, { hand: view.heldAnchor, teaGlass: view.teaGlassAnchor, twoHanded: view.twoHandedAnchor }] as const] : [];
     }));
     const items = createItemView(state.grid, SURFACES, anchors);
     const appliances = createApplianceView(SURFACES);
-    const customers = createServiceView(guestModels);
+    const customers = createServiceView(guestModels, items.restingPosition);
     const serviceParticles = createServiceParticles();
     const arrangement = createArrangeView(state.grid, stallAssets);
     const supplies = createSupplyView(() => { sceneDirty = true; });
@@ -377,6 +381,8 @@ async function bootstrap(): Promise<() => void> {
       sceneDirty = true;
     }
     if (key === "motion") app.dataset.motion = String(settings.motion);
+    if (key === "stickDeadzone") input.stickDeadzone = settings.stickDeadzone;
+    if (key === "stickSensitivity") input.stickSensitivity = settings.stickSensitivity;
     if (key === "volume" || key === "ambienceVolume" || key === "musicVolume") {
       effects.setVolumes(settings.volume, settings.ambienceVolume, settings.musicVolume);
     }
@@ -458,7 +464,7 @@ async function bootstrap(): Promise<() => void> {
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
       else void app.requestFullscreen?.().catch(() => undefined);
     },
-    control(code, down) { if (down) input.press(code); else input.release(code); },
+    control(code, down) { if (down) input.press(code, false, "touch"); else input.release(code); },
     move(x, y) { input.touchMove(x, y); },
   }, settings, records);
 
@@ -581,10 +587,11 @@ async function bootstrap(): Promise<() => void> {
     const hands = state.players.flatMap((candidate, index) => {
       if (online.launched && candidate.id !== online.localId) return [];
       const controls = online.launched ? 0 : index;
-      const hand = { ...playerHud(state, candidate, controls, runConfig), slot: index };
+      const device = input.deviceFor(controls);
+      const hand = { ...playerHud(state, candidate, controls, runConfig, device), slot: index };
       if (!arranging) return [hand];
-      const pick = controls === 0 ? "F" : "K";
-      const use = controls === 0 ? "E" : "J";
+      const pick = actionPrompt("pickUp", controls, device);
+      const use = actionPrompt("interact", controls, device);
       if (carry?.playerId === candidate.id) {
         const ingredient = SUPPLIES[carry.object.id];
         const artwork = carry.object.type === "bun_stand" ? "butter_bun" : ingredient;
@@ -666,9 +673,12 @@ async function bootstrap(): Promise<() => void> {
     effects.setLoop("music/final-stretch", finalStretch, "music", .25 * musicAttenuation);
     const ratio = visitor ? Math.min(1, (now - lastRemoteFrame) / 66) : Math.min(1, accumulator / FIXED_DT);
     for (const [index, player] of state.players.entries()) {
-      views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, screen === "game" ? dt : 0, settings.motion);
+      const held = getCarriedItem(state, player);
+      const glassFilled = held?.type === "cup" && getContainerContents(state, held.id).length > 0;
+      views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, screen === "game" ? dt : 0,
+        settings.motion, held?.type, glassFilled);
     }
-    const guestGlasses = views.customers.sync(state, screen === "game" ? (settings.motion ? 0.15 : animationDt) : 0, settings.motion);
+    const guestGlasses = views.customers.sync(state, screen === "game" ? dt : 0, settings.motion);
     for (const prop of views.world.group.children) {
       if (state.grid.objects[prop.name]) prop.visible = prop.name !== carry?.object.id;
     }

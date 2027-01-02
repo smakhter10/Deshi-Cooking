@@ -27,9 +27,34 @@ const stationFinishes: Record<string, { roughness: number; color?: number; metal
   "Old zinc": { roughness: .59 },
 };
 
+function surfaceRoughness(grain: boolean): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size * Math.PI * 2;
+      const v = y / size * Math.PI * 2;
+      const wear = grain ? Math.sin(9 * v + .7 * Math.sin(u)) * .07 + Math.cos(3 * v - u) * .04
+        : Math.cos(2 * u) * Math.sin(3 * v) * .09 + Math.cos(5 * v + u) * .04;
+      const offset = (y * size + x) * 4;
+      data[offset] = data[offset + 2] = data[offset + 3] = 255;
+      data[offset + 1] = Math.round((.86 + wear) * 255);
+    }
+  }
+  const map = new THREE.DataTexture(data, size, size);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
+}
+
 export async function loadStallAssets() {
   const file = await new GLTFLoader().loadAsync(import.meta.env.BASE_URL + "assets/models/tea-stall.glb");
   const templates = new Map(file.scene.children.map(model => [model.name, model]));
+  const wornWood = surfaceRoughness(true);
+  const glazedWear = surfaceRoughness(false);
   for (const name of new Set([...Object.values(models), "RedStool", "BlueStool"])) {
     if (!templates.has(name)) throw new Error("Missing stall model " + name);
   }
@@ -37,6 +62,8 @@ export async function loadStallAssets() {
     if (!(node instanceof THREE.Mesh)) return;
     for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
       if (!(material instanceof THREE.MeshStandardMaterial)) continue;
+      if (material.name === "Mango wood grain") material.roughnessMap = wornWood;
+      if (material.name === "Glazed aqua basin" || material.name === "Ivory burner enamel") material.roughnessMap = glazedWear;
       const finish = stationFinishes[material.name];
       if (!finish) continue;
       material.roughness = finish.roughness;
@@ -77,6 +104,8 @@ export async function loadStallAssets() {
       const geometry = new Set<THREE.BufferGeometry>();
       const materials = new Set<THREE.Material>();
       const textures = new Set<THREE.Texture>();
+      textures.add(wornWood);
+      textures.add(glazedWear);
       file.scene.traverse(node => {
         if (!(node instanceof THREE.Mesh)) return;
         geometry.add(node.geometry);

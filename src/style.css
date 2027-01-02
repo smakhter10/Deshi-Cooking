@@ -1066,6 +1066,10 @@ kbd {
   outline: 3px solid #f6bf54; outline-offset: 2px;
   box-shadow: 0 0 0 2px #522a19;
 }
+.play-dock .hand[data-input-device="gamepad"] kbd {
+  display: inline-grid; place-items: center; min-width: 1.45em; border-radius: 50%;
+  background: #f2d59d; border-color: #d8ad5e; color: #233c32;
+}
 
 .lobby-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block: 10px; }
 .lobby-code b { letter-spacing: .14em; }

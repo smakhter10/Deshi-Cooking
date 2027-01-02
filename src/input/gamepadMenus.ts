@@ -1,4 +1,5 @@
 import type { Screen } from "../ui/demoUi";
+import { GAMEPAD_BUTTON } from "./bindings";
 
 const menuControl = 'button:not(:disabled):not([data-control]), summary, select:not(:disabled), input:not(:disabled)';
 type Move = { x: number; y: number };
@@ -60,18 +61,18 @@ export function createGamepadMenus(root: HTMLElement, back: () => void, pause: (
       delete root.dataset.padFocus;
       return;
     }
-    if (screen === "game" && pressed(3)) {
+    if (screen === "game" && pressed(GAMEPAD_BUTTON.stallControls)) {
       hud = !hud;
       if (!hud && document.activeElement instanceof HTMLElement) document.activeElement.blur();
     }
-    if (pressed(1)) {
+    if (pressed(GAMEPAD_BUTTON.back)) {
       if (hud) {
         hud = false;
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       } else back();
       return;
     }
-    if ((screen === "game" && serving || screen === "pause") && pressed(9)) {
+    if ((screen === "game" && serving || screen === "pause") && pressed(GAMEPAD_BUTTON.confirm)) {
       pause();
       return;
     }
@@ -79,14 +80,14 @@ export function createGamepadMenus(root: HTMLElement, back: () => void, pause: (
 
     const stickX = pad.axes[0] ?? 0;
     const stickY = pad.axes[1] ?? 0;
-    const x = Number(!!held[15]) - Number(!!held[14]) || (Math.abs(stickX) > .55 && Math.abs(stickX) > Math.abs(stickY) ? Math.sign(stickX) : 0);
-    const y = Number(!!held[13]) - Number(!!held[12]) || (Math.abs(stickY) > .55 && Math.abs(stickY) >= Math.abs(stickX) ? Math.sign(stickY) : 0);
+    const x = Number(!!held[GAMEPAD_BUTTON.right]) - Number(!!held[GAMEPAD_BUTTON.left]) || (Math.abs(stickX) > .55 && Math.abs(stickX) > Math.abs(stickY) ? Math.sign(stickX) : 0);
+    const y = Number(!!held[GAMEPAD_BUTTON.down]) - Number(!!held[GAMEPAD_BUTTON.up]) || (Math.abs(stickY) > .55 && Math.abs(stickY) >= Math.abs(stickX) ? Math.sign(stickY) : 0);
     const move = x || y ? `${x},${y}` : "";
     const navigation = !!move && (move !== direction || now >= repeatAt);
     if (navigation) repeatAt = now + (move === direction ? 135 : 320);
     direction = move;
-    const confirm = pressed(0) || (screen === "intro" && pressed(9));
-    if (!confirm && !navigation && !pressed(3) && root.dataset.padFocus !== "true") return;
+    const confirm = pressed(GAMEPAD_BUTTON.interact) || (screen === "intro" && pressed(GAMEPAD_BUTTON.confirm));
+    if (!confirm && !navigation && !pressed(GAMEPAD_BUTTON.stallControls) && root.dataset.padFocus !== "true") return;
     root.dataset.padFocus = "true";
 
     const area = root.querySelector<HTMLElement>(screen === "title" ? ".title-view" : screen === "intro" ? ".chapter-intro" : screen === "game" ? ".play-view" : ".dialog");

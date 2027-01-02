@@ -7,6 +7,7 @@ export interface Stage {
   scene: THREE.Scene;
   camera: THREE.OrthographicCamera;
   resize(width: number, height: number): void;
+  fitStallShadows(width: number, depth: number): void;
   render(): void;
   photographStall(): string;
   dispose(): void;
@@ -33,13 +34,13 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
 
   const camera = createIsoCamera(1);
 
-  // Soft sky/ground bounce keeps shadowed faces warm rather than grey.
-  const hemi = new THREE.HemisphereLight(0xfff6e2, 0xb98a62, 1.35);
+  // Cooler open sky and warm earth bounce keep the shaded worktops readable.
+  const hemi = new THREE.HemisphereLight(0xe9f3ff, 0xbd916c, 1.16);
   scene.add(hemi);
 
   // Late-afternoon key light with a soft shadow map.
-  const sun = new THREE.DirectionalLight(0xfff0d2, 2.15);
-  sun.position.set(7.5, 13, 6.5);
+  const sun = new THREE.DirectionalLight(0xffe9cb, 2.08);
+  sun.position.set(7.5, 11.2, 6.5);
   sun.target.position.set(0, 0, 0.6);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -50,13 +51,20 @@ export function createStage(canvas: HTMLCanvasElement): Stage {
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 42;
   sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.03;
+  sun.shadow.normalBias = 0.025;
   scene.add(sun, sun.target);
 
   return {
     renderer,
     scene,
     camera,
+    fitStallShadows(width: number, depth: number): void {
+      const span = Math.hypot(width, depth) / 2 + 1.45;
+      const shadowCamera = sun.shadow.camera;
+      shadowCamera.left = shadowCamera.bottom = -span;
+      shadowCamera.right = shadowCamera.top = span;
+      shadowCamera.updateProjectionMatrix();
+    },
     resize(width: number, height: number): void {
       const w = Math.max(1, Math.floor(width));
       const h = Math.max(1, Math.floor(height));

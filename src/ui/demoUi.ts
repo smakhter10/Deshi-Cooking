@@ -4,6 +4,7 @@ import { customerMood, customerPatienceFraction, isCustomerSeated } from "../cor
 import { foodArt, glassArt, portraitArt } from "../data/art";
 import { CONFIG, ITEMS, RECIPE_STATIONS } from "../data/demo";
 import { APRONS, type OnlineRoom } from "../online";
+import { actionPrompt, KEYBOARD_BINDINGS, type InputDevice } from "../input/bindings";
 import { createTranslator, displayNumber, type Language } from "./language";
 
 export interface Settings {
@@ -11,6 +12,8 @@ export interface Settings {
   volume: number;
   ambienceVolume: number;
   musicVolume: number;
+  stickDeadzone: number;
+  stickSensitivity: number;
   teaGuideSeen: boolean;
   relaxed: boolean;
   quality: "high" | "low";
@@ -30,6 +33,7 @@ export interface PlayerHud {
   actions: { key: string; label: string }[];
   icon?: string;
   slot?: number;
+  device?: InputDevice;
 }
 
 export type Screen = "title" | "intro" | "game" | "pause" | "settings" | "guide" | "shop" | "upgrades" | "results" | "lobby";
@@ -82,7 +86,7 @@ const POWER_ART: Record<PowerUpId, string> = {
 };
 
 const CONTROL_KEYS = [
-  ["KeyF", "Pick / Place"], ["KeyE", "Use"],
+  [KEYBOARD_BINDINGS[0].pickUp, "Pick / Place"], [KEYBOARD_BINDINGS[0].interact, "Use"],
 ];
 
 const GUIDE_STEPS = [
@@ -220,7 +224,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (input instanceof HTMLSelectElement && input.name === "quality") actions.setting("quality", input.value === "low" ? "low" : "high");
     if (input instanceof HTMLSelectElement && input.name === "uniform") actions.setting("uniform", input.value === "indigo" ? "indigo" : "classic");
     if (!(input instanceof HTMLInputElement)) return;
-    if (input.name === "volume" || input.name === "ambienceVolume" || input.name === "musicVolume") {
+    if (input.name === "volume" || input.name === "ambienceVolume" || input.name === "musicVolume" ||
+      input.name === "stickDeadzone" || input.name === "stickSensitivity") {
       const value = Number(input.value);
       actions.setting(input.name, value);
       get(dialog, `output[for="${input.id}"]`).textContent = number(value) + "%";
@@ -466,6 +471,8 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <option value="classic">${t("Classic")}</option>
           <option value="indigo"${settings.uniform === "indigo" ? " selected" : ""}${records.reputation < 6 ? " disabled" : ""}>${t(records.reputation < 6 ? "Indigo · 6 reputation" : "Indigo")}</option>
         </select></label>`,
+        `<div class="setting"><label for="stick-deadzone">${t("Stick deadzone")}</label><input id="stick-deadzone" name="stickDeadzone" type="range" min="10" max="35" value="${settings.stickDeadzone}"><output for="stick-deadzone">${number(settings.stickDeadzone)}%</output></div>`,
+        `<div class="setting"><label for="stick-sensitivity">${t("Stick sensitivity")}</label><input id="stick-sensitivity" name="stickSensitivity" type="range" min="0" max="100" value="${settings.stickSensitivity}"><output for="stick-sensitivity">${number(settings.stickSensitivity)}%</output></div>`,
         `</fieldset></div>`,
         `<div class="dialog-actions"><button class="primary" data-back>${t("Done")}</button><button class="secondary" data-fullscreen>${t("Toggle fullscreen")}</button></div>`,
       ].join(""));
@@ -637,10 +644,11 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           ${ingredients ? `<div class="ingredient-icons">${ingredients}</div>` : ""}</div></div>`;
     }).join(""));
     const visitor = actions.online.launched && !actions.online.hosting;
+    const startKey = actionPrompt("confirm", 0, players[0]?.device ?? "keyboard");
     const phaseMarkup = visitor ? `<button class="text-button" data-screen="title">${t("Leave run")}</button>` : state.phase === "preparation"
       ? `<button class="secondary" data-layout aria-pressed="${arranging}">${t(arranging ? "Done arranging" : "Arrange stall")}</button>`
         + (!arranging ? `<button class="secondary" data-screen="upgrades">${t("Stall upgrades")}</button>
-          <button class="primary" data-open>${t("Open service")} <kbd>Enter</kbd></button>` : "")
+          <button class="primary" data-open>${t("Open service")}${startKey ? ` <kbd>${startKey}</kbd>` : ""}</button>` : "")
       : "";
     const focusedAction = phase.querySelector<HTMLButtonElement>("button:focus");
     const action = focusedAction?.getAttributeNames().find(name => name.startsWith("data-"));
@@ -652,14 +660,15 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
       (sameAction || buttons[0])?.focus({ preventScroll: true });
     }
     content(hand, players.map((player, index) => {
+      const device = player.device ?? "keyboard";
       const actions = player.actions.length ? player.actions : [
-        { key: index === 0 ? "F" : "K", label: t("Pick / Place") },
-        { key: index === 0 ? "E" : "J", label: t("Use") },
+        { key: actionPrompt("pickUp", index, device), label: t("Pick / Place") },
+        { key: actionPrompt("interact", index, device), label: t("Use") },
       ];
-      return `<div class="hand"><div class="staff-art"><img class="staff-portrait" src="${portraitArt(player.slot ?? index, true)}" alt="">
+      return `<div class="hand" data-input-device="${device}"><div class="staff-art"><img class="staff-portrait" src="${portraitArt(player.slot ?? index, true)}" alt="">
         ${players.length > 1 ? `<span title="${t(index === 0 ? "P1" : "P2")}">${t("P{index}", { index: index + 1 })}</span>` : ""}</div>
         <section><b>${player.icon ? `<img class="held-icon" src="${player.icon}" alt="">` : ""}${player.carried}</b>
-        <div>${actions.map(action => `<span><kbd>${action.key}</kbd> ${action.label}</span>`).join("")}</div></section></div>`;
+        <div>${actions.map(action => `<span>${action.key ? `<kbd>${action.key}</kbd> ` : ""}${action.label}</span>`).join("")}</div></section></div>`;
     }).join(""));
     cooking.textContent = cook;
     cooking.hidden = cook.length === 0;

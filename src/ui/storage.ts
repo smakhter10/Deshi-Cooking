@@ -42,6 +42,8 @@ export function loadSettings(): Settings {
     volume: typeof data.volume === "number" ? Math.min(100, number(data.volume)) : 55,
     ambienceVolume: typeof data.ambienceVolume === "number" ? Math.min(100, number(data.ambienceVolume)) : 35,
     musicVolume: typeof data.musicVolume === "number" ? Math.min(100, number(data.musicVolume)) : 60,
+    stickDeadzone: typeof data.stickDeadzone === "number" && Number.isFinite(data.stickDeadzone) ? Math.min(35, Math.max(10, data.stickDeadzone)) : 24,
+    stickSensitivity: typeof data.stickSensitivity === "number" && Number.isFinite(data.stickSensitivity) ? Math.min(100, number(data.stickSensitivity)) : 50,
     teaGuideSeen: data.teaGuideSeen === true,
     relaxed: data.relaxed === true,
     quality: data.quality === "low" ? "low" : "high",

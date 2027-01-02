@@ -25,11 +25,18 @@ export interface GuestGlassMotion {
   facing: number;
 }
 
+export interface HeldItemAnchors {
+  hand: THREE.Object3D;
+  teaGlass?: THREE.Object3D;
+  twoHanded?: THREE.Object3D;
+}
+
 export interface ItemView {
   readonly group: THREE.Group;
   /** Sync meshes with the current state; dtSeconds only drives the held-item bob. */
   sync(state: GameState, dtSeconds: number, liftedObject?: string, guestGlasses?: ReadonlyMap<string, GuestGlassMotion>): void;
   positionOf(itemId: string, target: THREE.Vector3): boolean;
+  restingPosition(state: GameState, item: ItemState, target: THREE.Vector3): boolean;
   dispose(): void;
 }
 
@@ -93,13 +100,25 @@ function surfaceSlot(
 export function createItemView(
   grid: GridState,
   surfaces: Readonly<Record<string, SurfaceDefinition>>,
-  heldAnchors: ReadonlyMap<string, THREE.Object3D>,
+  heldAnchors: ReadonlyMap<string, HeldItemAnchors>,
 ): ItemView {
   const group = new THREE.Group();
   group.name = "items";
 
   const entries = new Map<string, ItemEntry>();
   let elapsed = 0;
+
+  function restingPosition(state: GameState, item: ItemState, target: THREE.Vector3): boolean {
+    if (item.location.type !== "object") return false;
+    const object = grid.objects[item.location.objectId];
+    const surface = object && surfaces[object.type];
+    if (!object || !surface) return false;
+    const slot = surfaceSlot(grid, object, item, getItemsOnObject(state, object.id), surface);
+    if (!slot) return false;
+    const center = gridToWorld({ x: object.position.x + (object.width - 1) / 2, y: object.position.y + (object.height - 1) / 2 }, grid);
+    target.set(center.x + slot.x, slot.y, center.z + slot.z);
+    return true;
+  }
 
   const removeEntry = (itemId: string): void => {
     const entry = entries.get(itemId);
@@ -111,6 +130,7 @@ export function createItemView(
 
   return {
     group,
+    restingPosition,
 
     sync(state: GameState, dtSeconds: number, liftedObject?: string, guestGlasses?: ReadonlyMap<string, GuestGlassMotion>): void {
       elapsed += Math.max(0, dtSeconds);
@@ -135,7 +155,10 @@ export function createItemView(
         const location = item.location;
 
         if (location.type === "player") {
-          const anchor = heldAnchors.get(location.playerId);
+          const anchors = heldAnchors.get(location.playerId);
+          const twoHanded = item.type === "plate" || item.type === "tray" || item.type === "cooking_pot";
+          const fitted = item.type === "cup" ? anchors?.teaGlass : twoHanded ? anchors?.twoHanded : undefined;
+          const anchor = fitted ?? anchors?.hand;
           if (!anchor) {
             mesh.removeFromParent();
             mesh.visible = false;
@@ -143,8 +166,8 @@ export function createItemView(
           }
           if (mesh.parent !== anchor) anchor.add(mesh);
           mesh.visible = true;
-          mesh.position.set(0, Math.sin(elapsed * HELD_BOB_SPEED) * HELD_BOB_AMPLITUDE, 0);
-          mesh.rotation.set(0, Math.sin(elapsed * HELD_SWAY_SPEED) * HELD_SWAY, 0);
+          mesh.position.set(0, fitted ? 0 : Math.sin(elapsed * HELD_BOB_SPEED) * HELD_BOB_AMPLITUDE, 0);
+          mesh.rotation.set(0, fitted ? 0 : Math.sin(elapsed * HELD_SWAY_SPEED) * HELD_SWAY, 0);
           continue;
         }
 
@@ -159,32 +182,16 @@ export function createItemView(
         }
 
         const object = grid.objects[location.objectId];
-        const surface = object ? surfaces[object.type] : undefined;
-        if (!object || !surface || location.objectId === liftedObject) {
+        if (!object || location.objectId === liftedObject || !restingPosition(state, item, mesh.position)) {
           mesh.visible = false;
           continue;
         }
 
         const onSurface = getItemsOnObject(state, location.objectId);
-        const slot = surfaceSlot(grid, object, item, onSurface, surface);
-        if (!slot) {
-          mesh.visible = false;
-          continue;
-        }
-
-        const center = gridToWorld(
-          {
-            x: object.position.x + (object.width - 1) / 2,
-            y: object.position.y + (object.height - 1) / 2,
-          },
-          grid,
-        );
-        mesh.position.set(center.x + slot.x, slot.y, center.z + slot.z);
         mesh.rotation.y = onSurface.indexOf(item) * 0.45;
         const drink = guestGlasses?.get(item.id);
         if (drink && object.type === "table") {
           mesh.position.lerp(drink.position, drink.lift);
-          mesh.position.y += Math.sin(Math.PI * drink.lift) * 0.08;
           mesh.rotation.x = -Math.cos(drink.facing) * drink.tilt;
           mesh.rotation.z = Math.sin(drink.facing) * drink.tilt;
         }

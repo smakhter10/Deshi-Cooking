@@ -5,6 +5,7 @@ import { formatMessage, type MessageFormatter } from "../core/message";
 import type { ItemState, PlayerState } from "../core/types";
 import { foodArt, glassArt } from "../data/art";
 import { CONFIG, ITEMS } from "../data/demo";
+import { actionPrompt, type InputDevice } from "../input/bindings";
 import type { PlayerHud } from "./demoUi";
 
 function name(item: ItemState, t: MessageFormatter): string {
@@ -13,15 +14,15 @@ function name(item: ItemState, t: MessageFormatter): string {
     : item.kind === "container" && item.dirty ? t("Dirty {item}", { item: label.toLowerCase() }) : label;
 }
 
-export function playerHud(state: RunState, player: PlayerState, index: number, config: RunConfig = CONFIG): PlayerHud {
+export function playerHud(state: RunState, player: PlayerState, index: number, config: RunConfig = CONFIG, device: InputDevice = "keyboard"): PlayerHud {
   const t = config.message ?? formatMessage;
   const carried = getCarriedItem(state, player);
   const parts = carried?.kind === "container" ? getContainerContents(state, carried.id) : [];
   const actions = [];
   const pickup = pickupHint(state, player, config);
   const use = interactionHint(state, player, config);
-  if (pickup) actions.push({ key: index === 0 ? "F" : "K", label: pickup });
-  if (use) actions.push({ key: index === 0 ? "E" : "J", label: use });
+  if (pickup) actions.push({ key: actionPrompt("pickUp", index, device), label: pickup });
+  if (use) actions.push({ key: actionPrompt("interact", index, device), label: use });
   const contents = parts.map(part => name(part, t));
   const dish = parts.find(item => item.kind === "dish");
   const cup = carried?.kind === "container" && carried.type === "cup" ? carried : undefined;
@@ -29,6 +30,7 @@ export function playerHud(state: RunState, player: PlayerState, index: number, c
   const icon = cup?.dirty ? glassArt(true) : food ? foodArt(food) : cup ? glassArt(false) : undefined;
   return {
     actions,
+    device,
     carried: carried ? name(carried, t) + (contents.length ? " · " + contents.join(", ") : "") : t("Empty hands"),
     icon,
   };

@@ -138,9 +138,14 @@ export function buildWorld(grid: GridState, assets: StallAssets): WorldView {
   // --- Warm string lights along the roadside front. ---
   const lights = buildStringLights(halfWidth, halfDepth);
   group.add(lights);
-  const warmLight = new THREE.PointLight(0xffbe6a, 9, 10, 2);
-  warmLight.position.set(halfWidth + 0.25, 2.05, 0.2);
-  group.add(warmLight);
+
+  const chula = fixtures.find(({ object }) => object.type === "stove");
+  if (chula) {
+    const workLight = new THREE.PointLight(0xffcb92, 2.7, 3.3, 2);
+    workLight.name = "chula-work-light";
+    workLight.position.set(chula.center.x, 1.6, chula.center.z + .28);
+    group.add(workLight);
+  }
 
   // Shade over the rear wall stays behind the working surfaces in the fixed camera.
   group.add(buildRearCanopy(halfDepth));
