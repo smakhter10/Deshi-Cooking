@@ -1,4 +1,5 @@
 import "./style.css";
+import { serviceLimit } from "./core/chapter";
 import { isTileWalkable } from "./core/grid";
 import { getCarriedItem, getItemsOnObject } from "./core/items";
 import { createPlayer } from "./core/player";
@@ -79,7 +80,7 @@ async function bootstrap(): Promise<() => void> {
   const [stallAssets, guestModels, ratanModel, miliModel] = await Promise.all(startupTasks);
   const stage = createStage(canvas);
   const labels = createBoardIndicators(element("#labels"), canvas, stage.camera, () => settings.language);
-  const effects = createEffects(settings.volume, settings.ambienceVolume);
+  const effects = createEffects(settings.volume, settings.ambienceVolume, settings.musicVolume);
   const runAudio = createRunAudio(effects);
   const input = new InputManager(window);
   clearCheckpoint();
@@ -248,15 +249,20 @@ async function bootstrap(): Promise<() => void> {
       effects.stopScope("screen");
       if (next === "intro") {
         effects.preload(["footsteps-packed-earth", "game-over-newspaper", "ingredient-bin", "tea-glass-pickup",
-          "chula-ignite", "dishwashing-loop", "tea-simmer-loop", "service-open-bell", "order-bubble"]);
+          "chula-ignite", "dishwashing-loop", "tea-simmer-loop", "service-open-bell", "order-bubble",
+          "music/stall-preparation", "music/customer-service", "music/final-stretch",
+          "music/closing-time-ledger", "music/game-over-newspaper", "music/chapter-complete"]);
         effects.play("chapter-plaque", { gain: .72, scope: "screen" });
         effects.play("chapter-letter-pop", { delay: .24, gain: .42, scope: "screen" });
         effects.play("chapter-letter-pop", { delay: .58, gain: .36, scope: "screen" });
       } else if (next === "shop") {
+        effects.play("music/closing-time-ledger", { bus: "music", gain: .45, scope: "screen" });
         effects.play("closing-ledger-open", { scope: "screen" });
         effects.play("daily-cash-tally", { delay: .26, gain: .64, scope: "screen" });
         if (state.shiftBonus > 0) effects.play("daily-speed-bonus", { delay: .88, gain: .68, scope: "screen" });
       } else if (next === "results") {
+        const cue = state.phase === "game_over" ? "music/game-over-newspaper" : "music/chapter-complete";
+        effects.play(cue, { bus: "music", gain: .45, scope: "screen" });
         if (state.phase === "game_over") effects.play("game-over-newspaper", { delay: .17, gain: 1, scope: "screen" });
         else {
           effects.play("closing-ledger-open", { scope: "screen" });
@@ -365,7 +371,9 @@ async function bootstrap(): Promise<() => void> {
       sceneDirty = true;
     }
     if (key === "motion") app.dataset.motion = String(settings.motion);
-    if (key === "volume" || key === "ambienceVolume") effects.setVolumes(settings.volume, settings.ambienceVolume);
+    if (key === "volume" || key === "ambienceVolume" || key === "musicVolume") {
+      effects.setVolumes(settings.volume, settings.ambienceVolume, settings.musicVolume);
+    }
   }
 
   function layout(): void {
@@ -618,6 +626,14 @@ async function bootstrap(): Promise<() => void> {
     }
     const atStall = screen === "intro" || (!titleContext && ["pause", "settings", "guide", "upgrades"].includes(screen));
     runAudio.sync(state, carry, screen === "game" ? "live" : atStall ? "stall" : "silent", now);
+    const playStallMusic = screen === "game" || (atStall && screen !== "intro");
+    const serving = playStallMusic && state.phase === "service";
+    const finalStretch = serving && state.serviceResolvedAt === undefined && serviceLimit(state.day) - state.elapsed <= 15;
+    const musicAttenuation = screen === "game" ? 1 : .35;
+    effects.setLoop("music/main-menu", titleContext, "music", .54);
+    effects.setLoop("music/stall-preparation", playStallMusic && state.phase === "preparation", "music", .44 * musicAttenuation);
+    effects.setLoop("music/customer-service", serving, "music", (finalStretch ? .31 : .38) * musicAttenuation);
+    effects.setLoop("music/final-stretch", finalStretch, "music", .25 * musicAttenuation);
     const ratio = visitor ? Math.min(1, (now - lastRemoteFrame) / 66) : Math.min(1, accumulator / FIXED_DT);
     for (const [index, player] of state.players.entries()) {
       views.playerViews[index]?.sync(player, prevPositions[index] ?? player.position, ratio, screen === "game" ? dt : 0, settings.motion);

@@ -2,10 +2,19 @@ const files = import.meta.glob<string>("../../assets/audio/elevenlabs-sfx/*/*.mp
   eager: true, query: "?url", import: "default",
 });
 const tracks = new Map(Object.entries(files).map(([file, url]) => [file.split("/").pop()!.slice(0, -4), url]));
+const music = import.meta.glob<string>("../../assets/audio/music/*.wav", {
+  eager: true, query: "?url", import: "default",
+});
+for (const [file, url] of Object.entries(music)) {
+  tracks.set("music/" + file.split("/").pop()!.slice(0, -4), url);
+}
 
-type Bus = "effects" | "ambience";
+type Bus = "effects" | "ambience" | "music";
 type Clip = { offset: number; duration: number };
-type Playback = { bus?: Bus; gain?: number; delay?: number; clip?: Clip; scope?: string; maxLatency?: number };
+type Playback = {
+  bus?: Bus; gain?: number; delay?: number; clip?: Clip; scope?: string;
+  maxLatency?: number; rate?: number; duckMusic?: boolean;
+};
 type Loop = { bus: Bus; gain: number; source?: AudioBufferSourceNode; level?: GainNode; retryAt?: number };
 type Voice = { source: AudioBufferSourceNode; level: GainNode; start: number; end: number };
 type Scope = { lastCue: Map<string, number>; voices: Set<Voice> };
@@ -49,10 +58,12 @@ function cueStart(buffer: AudioBuffer): number {
   return Math.max(0, onset - 1) * windowSize / buffer.sampleRate;
 }
 
-export function createEffects(effectsVolume: number, ambienceVolume: number) {
+export function createEffects(effectsVolume: number, ambienceVolume: number, musicVolume: number) {
   let context: AudioContext | undefined;
   let buses: Record<Bus, GainNode> | undefined;
-  const volumes = { effects: effectsVolume, ambience: ambienceVolume };
+  let musicDuck: AudioParam | undefined;
+  let duckUntil = 0;
+  const volumes = { effects: effectsVolume, ambience: ambienceVolume, music: musicVolume };
   const targets: Partial<Record<Bus, number>> = {};
   const buffers = new Map<string, Promise<AudioBuffer | undefined>>();
   const onsets = new WeakMap<AudioBuffer, number>();
@@ -63,8 +74,8 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
 
   function mix(): void {
     if (!buses || !context) return;
-    for (const bus of ["effects", "ambience"] as const) {
-      const level = document.hidden ? 0 : (volumes[bus] / 100) ** 1.4;
+    for (const bus of ["effects", "ambience", "music"] as const) {
+      const level = document.hidden ? 0 : (volumes[bus] / 100) ** 2;
       if (targets[bus] === level) continue;
       targets[bus] = level;
       const now = context.currentTime;
@@ -72,6 +83,14 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       holdGain(param, now);
       param.setTargetAtTime(level, now, .025);
     }
+  }
+
+  function duckForCue(start: number, end: number): void {
+    if (!context || !musicDuck) return;
+    duckUntil = Math.max(duckUntil, Math.min(end, start + .65));
+    holdGain(musicDuck, context.currentTime);
+    musicDuck.setTargetAtTime(.5, start, .025);
+    musicDuck.setTargetAtTime(1, duckUntil, .14);
   }
 
   function load(name: string): Promise<AudioBuffer | undefined> | undefined {
@@ -107,7 +126,7 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       source.buffer = buffer;
       source.loop = true;
       level.gain.setValueAtTime(0, ctx.currentTime);
-      level.gain.setTargetAtTime(loop.gain, ctx.currentTime, .14);
+      level.gain.setTargetAtTime(loop.gain, ctx.currentTime, loop.bus === "music" ? .18 : .14);
       source.connect(level).connect(bus);
       source.onended = () => { source.disconnect(); level.disconnect(); };
       loop.source = source;
@@ -123,11 +142,16 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       const limiter = context.createDynamicsCompressor();
       limiter.threshold.value = -10;
       limiter.ratio.value = 5;
-      limiter.connect(context.destination);
-      buses = { effects: context.createGain(), ambience: context.createGain() };
-      for (const bus of Object.values(buses)) {
+      const master = context.createGain();
+      master.gain.value = .88;
+      limiter.connect(master).connect(context.destination);
+      buses = { effects: context.createGain(), ambience: context.createGain(), music: context.createGain() };
+      const duck = context.createGain();
+      musicDuck = duck.gain;
+      duck.connect(limiter);
+      for (const [channel, bus] of Object.entries(buses)) {
         bus.gain.value = 0;
-        bus.connect(limiter);
+        bus.connect(channel === "music" ? duck : limiter);
       }
       mix();
       loops.forEach((loop, name) => startLoop(name, loop));
@@ -174,7 +198,7 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       if (!buffer || disposed || volumes[channel] === 0 || document.hidden || performance.now() - requested > (options.maxLatency ?? 800) ||
           (scopeName && scopes.get(scopeName) !== scope)) return;
       let onset = onsets.get(buffer);
-      if (onset === undefined && !options.clip) {
+      if (onset === undefined && !options.clip && channel !== "music") {
         onset = cueStart(buffer);
         onsets.set(buffer, onset);
       }
@@ -184,9 +208,12 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       const source = ctx.createBufferSource();
       const level = ctx.createGain();
       source.buffer = buffer;
+      const rate = options.rate ?? 1;
+      source.playbackRate.value = rate;
       source.connect(level).connect(bus);
       const start = ctx.currentTime + Math.max(0, (scheduled - performance.now()) / 1000);
-      const voice = { source, level, start, end: start + duration };
+      const end = start + duration / rate;
+      const voice = { source, level, start, end };
       scope?.voices.add(voice);
       source.onended = () => {
         source.disconnect();
@@ -195,8 +222,9 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
       };
       const gain = options.gain ?? .8;
       level.gain.setValueAtTime(gain, start);
-      level.gain.setValueAtTime(gain, start + Math.max(0, duration - .025));
-      level.gain.linearRampToValueAtTime(0, start + duration);
+      level.gain.setValueAtTime(gain, Math.max(start, end - .025));
+      level.gain.linearRampToValueAtTime(0, end);
+      if (options.duckMusic) duckForCue(start, end);
       source.start(start, offset, duration);
     });
   }
@@ -206,12 +234,22 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
     if (enabled) {
       const loop = previous ?? { bus, gain };
       if (!previous) loops.set(name, loop);
+      if (loop.gain !== gain) {
+        loop.gain = gain;
+        if (context && loop.level) {
+          const now = context.currentTime;
+          holdGain(loop.level.gain, now);
+          loop.level.gain.setTargetAtTime(gain, now, .18);
+        }
+      }
       startLoop(name, loop);
     } else if (previous) {
       loops.delete(name);
       if (!context || !previous.source || !previous.level) return;
-      previous.level.gain.setTargetAtTime(0, context.currentTime, .055);
-      previous.source.stop(context.currentTime + .28);
+      const timeConstant = previous.bus === "music" ? .14 : .055;
+      holdGain(previous.level.gain, context.currentTime);
+      previous.level.gain.setTargetAtTime(0, context.currentTime, timeConstant);
+      previous.source.stop(context.currentTime + timeConstant * 6);
     }
   }
 
@@ -222,17 +260,20 @@ export function createEffects(effectsVolume: number, ambienceVolume: number) {
   return {
     unlock, preload, play, setLoop, stopScope,
     footstep(index: number, scope: string, footing: Footing, guest: boolean) {
+      const rate = .97 + Math.random() * .06;
+      const weight = (guest ? .55 : 1) * (.9 + Math.random() * .2);
       if (footing) {
-        play(footing === "water" ? "puddle-step" : "footsteps-damp-earth", { gain: .32, scope, maxLatency: 130 });
+        play(footing === "water" ? "puddle-step" : "footsteps-damp-earth", { gain: .32 * weight, rate, scope, maxLatency: 130 });
       } else {
         const clip = footfalls[index % footfalls.length]!;
         const gain = index % footfalls.length === 0 ? .35 : .53;
-        play("footsteps-packed-earth", { clip, gain: guest ? gain * .55 : gain, scope, maxLatency: 130 });
+        play("footsteps-packed-earth", { clip, gain: gain * weight, rate, scope, maxLatency: 130 });
       }
     },
-    setVolumes(effects: number, ambience: number) {
+    setVolumes(effects: number, ambience: number, music: number) {
       volumes.effects = effects;
       volumes.ambience = ambience;
+      volumes.music = music;
       mix();
     },
     dispose() {

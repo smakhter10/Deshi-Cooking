@@ -10,6 +10,7 @@ export interface Settings {
   language: Language;
   volume: number;
   ambienceVolume: number;
+  musicVolume: number;
   relaxed: boolean;
   quality: "high" | "low";
   motion: boolean;
@@ -211,7 +212,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
     if (input instanceof HTMLSelectElement && input.name === "quality") actions.setting("quality", input.value === "low" ? "low" : "high");
     if (input instanceof HTMLSelectElement && input.name === "uniform") actions.setting("uniform", input.value === "indigo" ? "indigo" : "classic");
     if (!(input instanceof HTMLInputElement)) return;
-    if (input.name === "volume" || input.name === "ambienceVolume") {
+    if (input.name === "volume" || input.name === "ambienceVolume" || input.name === "musicVolume") {
       const value = Number(input.value);
       actions.setting(input.name, value);
       get(dialog, `output[for="${input.id}"]`).textContent = number(value) + "%";
@@ -404,6 +405,7 @@ export function createDemoUi(root: HTMLElement, actions: UiActions, settings: Se
           <option value="bn" lang="bn"${settings.language === "bn" ? " selected" : ""}>বাংলা</option>
         </select></label>`,
         `<div class="settings-groups"><fieldset class="setting-group"><legend>${t("Audio & display")}</legend>`,
+        `<div class="setting"><label for="music-volume">${t("Music")}</label><input id="music-volume" name="musicVolume" type="range" min="0" max="100" value="${settings.musicVolume}"><output for="music-volume">${number(settings.musicVolume)}%</output></div>`,
         `<div class="setting"><label for="sound-volume">${t("Sound effects")}</label><input id="sound-volume" name="volume" type="range" min="0" max="100" value="${settings.volume}"><output for="sound-volume">${number(settings.volume)}%</output></div>`,
         `<div class="setting"><label for="ambience-volume">${t("Ambience")}</label><input id="ambience-volume" name="ambienceVolume" type="range" min="0" max="100" value="${settings.ambienceVolume}"><output for="ambience-volume">${number(settings.ambienceVolume)}%</output></div>`,
         `<label class="setting">${t("Graphics")} <select name="quality">

@@ -137,7 +137,7 @@ export function createRunAudio(effects: Effects) {
       }
       if (cue) effects.play(cue, { scope: "kitchen" });
       if (item.kind === "container" && old?.kind === "container" && (old.dirty || old.burnt) && !item.dirty && !item.burnt) {
-        effects.play("wash-complete", { gain: .7, scope: "kitchen" });
+        effects.play("wash-complete", { gain: .7, scope: "kitchen", duckMusic: true });
       }
     }
 
@@ -195,9 +195,9 @@ export function createRunAudio(effects: Effects) {
       const fryer = state.grid.objects[appliance.objectId]?.type === "fryer";
       if (appliance.state === "preparing" && fryer) effects.play("singara-fold-and-press", { scope: "kitchen" });
       if (appliance.state === "cooking") effects.play(fryer ? "singara-into-oil" : "chula-ignite", { scope: "kitchen" });
-      if (appliance.state === "ready") effects.play(fryer ? "menu-confirm" : "tea-ready", { scope: "kitchen" });
+      if (appliance.state === "ready") effects.play(fryer ? "menu-confirm" : "tea-ready", { scope: "kitchen", duckMusic: true });
       if (appliance.state === "burning" || (appliance.state === "burnt" && old !== "burning")) {
-        effects.play("food-burning", { scope: "kitchen" });
+        effects.play("food-burning", { scope: "kitchen", duckMusic: true });
       }
     }
   }
@@ -207,9 +207,13 @@ export function createRunAudio(effects: Effects) {
     const outdoors = scene !== "silent";
     const serving = state.phase === "service";
     const washing = live && state.washing?.active === true;
-    effects.setLoop("stall-quiet-loop", outdoors, "ambience", .52);
+    let seatedGuests = 0;
+    if (live && serving) {
+      for (const customer of state.customers) if (isCustomerSeated(customer)) seatedGuests++;
+    }
+    effects.setLoop("stall-quiet-loop", outdoors, "ambience", live && serving ? .42 : .52);
     effects.setLoop("banana-leaf-breeze-loop", outdoors, "ambience", .15);
-    effects.setLoop("stall-crowd-loop", live && serving && state.customers.some(isCustomerSeated), "ambience", .39);
+    effects.setLoop("stall-crowd-loop", seatedGuests > 0, "ambience", Math.min(.4, .18 + seatedGuests * .045));
     effects.setLoop("dishwashing-loop", washing, "effects", .42);
     const cooking = (type: "stove" | "fryer") => live && state.appliances.some(appliance =>
       appliance.state === "cooking" && state.grid.objects[appliance.objectId]?.type === type);
@@ -223,6 +227,7 @@ export function createRunAudio(effects: Effects) {
       effects.stopScope("customers");
       effects.stopScope("kitchen");
       effects.stopScope("tap");
+      effects.stopScope("service-warnings");
     }
     if (!outdoors) effects.stopScope("outdoors");
     if (!live) {
@@ -256,10 +261,10 @@ export function createRunAudio(effects: Effects) {
       if (serving && before.phase === "preparation") effects.play("service-open-bell");
       if (before.phase === "service") {
         const limit = serviceLimit(state.day);
-        if (before.elapsed < limit && state.elapsed >= limit) effects.play("service-deadline");
+        if (before.elapsed < limit && state.elapsed >= limit) effects.play("service-deadline", { duckMusic: true });
         else if (live && serving && state.serviceResolvedAt === undefined &&
           [30, 10].some(seconds => before.elapsed < limit - seconds && state.elapsed >= limit - seconds)) {
-          effects.play("service-time-warning", { gain: .7 });
+          effects.play("service-time-warning", { gain: .7, scope: "service-warnings", duckMusic: true });
         }
       }
     }

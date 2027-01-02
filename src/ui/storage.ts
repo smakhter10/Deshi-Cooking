@@ -41,6 +41,7 @@ export function loadSettings(): Settings {
     language: data.language === "bn" ? "bn" : "en",
     volume: typeof data.volume === "number" ? Math.min(100, number(data.volume)) : 55,
     ambienceVolume: typeof data.ambienceVolume === "number" ? Math.min(100, number(data.ambienceVolume)) : 35,
+    musicVolume: typeof data.musicVolume === "number" ? Math.min(100, number(data.musicVolume)) : 60,
     relaxed: data.relaxed === true,
     quality: data.quality === "low" ? "low" : "high",
     uniform: data.uniform === "indigo" ? "indigo" : "classic",
